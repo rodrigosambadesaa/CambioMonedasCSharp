@@ -10,6 +10,7 @@ namespace ProgVorazCs.Core;
 public static class LocalHttpServer
 {
     private const int MaxRequestBytes = 1024 * 1024;
+    private const int MaxConcurrentRequests = 32;
 
     public static async Task ServeAsync(PortableServices services, int port, CancellationToken cancel)
     {
@@ -18,6 +19,7 @@ public static class LocalHttpServer
         using HttpListener listener = new();
         listener.Prefixes.Add("http://127.0.0.1:" + port + "/");
         listener.Start();
+        var handlers = new HashSet<Task>();
         try
         {
             while (!cancel.IsCancellationRequested)
@@ -25,11 +27,43 @@ public static class LocalHttpServer
                 HttpListenerContext context;
                 try { context = await listener.GetContextAsync().WaitAsync(cancel); }
                 catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
-                // HTTP requests are handled sequentially, as in the original server.
-                await HandleAsync(services, context, cancel);
+
+                // Reap completed handlers and cap concurrent clients. A stalled
+                // request body must never monopolize the accept loop or starve
+                // independent health checks and short requests.
+                foreach (Task completed in handlers.Where(task => task.IsCompleted).ToArray())
+                {
+                    handlers.Remove(completed);
+                    await completed;
+                }
+                if (handlers.Count >= MaxConcurrentRequests)
+                {
+                    Task completed = await Task.WhenAny(handlers);
+                    handlers.Remove(completed);
+                    await completed;
+                }
+                handlers.Add(HandleSafelyAsync(services, context, cancel));
             }
         }
-        finally { listener.Stop(); }
+        finally
+        {
+            listener.Stop();
+            await Task.WhenAll(handlers);
+        }
+    }
+
+    private static async Task HandleSafelyAsync(PortableServices services,
+        HttpListenerContext context, CancellationToken cancel)
+    {
+        try { await HandleAsync(services, context, cancel); }
+        catch (Exception)
+        {
+            // One malformed or abruptly disconnected client must not terminate
+            // the listener or leave an unobserved request-handler exception.
+            try { context.Response.Abort(); }
+            catch (HttpListenerException) { }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     private static async Task HandleAsync(PortableServices services,
@@ -60,8 +94,10 @@ public static class LocalHttpServer
             }
             if (method == "GET" && path == "/export_stock_json")
             {
+                string json;
+                lock (services) json = services.StockAsJson();
                 await SendAsync(context.Response, 200, "application/json; charset=utf-8",
-                    services.StockAsJson(), requestToken);
+                    json, requestToken);
                 return;
             }
             if (method == "POST" && path == "/batch")
@@ -107,7 +143,7 @@ public static class LocalHttpServer
                 string csv = new UTF8Encoding(false, true).GetString(input.ToArray());
                 using StringReader reader = new(csv);
                 using StringWriter writer = new();
-                services.RunBatch(reader, writer);
+                lock (services) services.RunBatch(reader, writer);
                 await SendAsync(context.Response, 200, "text/csv; charset=utf-8",
                     writer.ToString(), requestToken);
                 return;
