@@ -428,7 +428,9 @@ try
                     "Content-Length: 1000\r\nConnection: close\r\n\r\npartial");
                 await stalled.GetStream().WriteAsync(incompleteBody);
                 await Task.Delay(150);
-                using var requestLimit = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+                // Health must remain responsive while the partial POST is
+                // still waiting for its request deadline to expire.
+                using var requestLimit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 using var stopwatchResponse = await client.GetAsync(url + "/health", requestLimit.Token);
                 Check(stopwatchResponse.IsSuccessStatusCode,
                     "HTTP listener must recover from a stalled request body");
@@ -654,6 +656,62 @@ var twoPieceMin = EnhancedChangeEngine.Compute(800_001,
 Check(twoPieceMin is not null && twoPieceMin.Covered == 800_000 &&
       twoPieceMin.Counts.SequenceEqual(new BigInteger[] { 0, 2, 0 }),
       "large nearest lower coin bound must reject single-coin solution");
+
+// The nearest large-amount route must not require an exact requested amount
+// when a *minimum* number of pieces is specified (and no maximum is set).
+var minimumTwoTypes = new BigInteger[] { 50_000, 49_999 };
+var minimumNearest = EnhancedChangeEngine.Compute(250_001, minimumTwoTypes,
+    minCoins: 5, nearest: true);
+Check(minimumNearest is not null && minimumNearest.Covered == 250_000 &&
+      minimumNearest.TotalCoins == 5 &&
+      minimumNearest.Counts.SequenceEqual(new BigInteger[] { 5, 0 }),
+      "BigInteger nearest two types with minimum five pieces");
+var minimumUnreachable = EnhancedChangeEngine.Compute(200_000, minimumTwoTypes,
+    minCoins: 5, nearest: true);
+Check(minimumUnreachable is null,
+      "nearest two types reject insufficient amount for minimum five pieces");
+var minimumStillExact = EnhancedChangeEngine.Compute(250_000, minimumTwoTypes,
+    minCoins: 5, nearest: true);
+Check(minimumStillExact is not null && minimumStillExact.Covered == 250_000 &&
+      minimumStillExact.TotalCoins == 5,
+      "nearest minimum must preserve exact answers");
+
+// Below the amount-DP threshold, a high minimum is still exact.
+var smallHighMinimum = EnhancedChangeEngine.Compute(49_999,
+    new BigInteger[] { 2, 1 }, minCoins: 49_999, nearest: true);
+Check(smallHighMinimum is not null && smallHighMinimum.Covered == 49_999 &&
+      smallHighMinimum.Counts.SequenceEqual(new BigInteger[] { 0, 49_999 }),
+      "small amount with high minimum coin count");
+
+// A maximum alone does not require the costly (sum, count) DP.
+var maximumNearest = EnhancedChangeEngine.Compute(20_001,
+    new BigInteger[] { 3, 7, 10 }, maxCoins: 3, nearest: true);
+Check(maximumNearest is not null && maximumNearest.Covered == 30 &&
+      maximumNearest.TotalCoins == 3, "nearest maximum above constrained DP cap");
+var maximumStock = EnhancedChangeEngine.Compute(20_001,
+    new BigInteger[] { 3, 7, 10 }, stock: new BigInteger[] { 2, 1, 1 },
+    maxCoins: 3, nearest: true);
+Check(maximumStock is not null && maximumStock.Covered == 20 &&
+      maximumStock.TotalCoins == 3, "nearest maximum respects finite stock");
+Check(EnhancedChangeEngine.Compute(20_001, new BigInteger[] { 3, 7, 10 },
+    maxCoins: 3) is null, "exact maximum rejects infeasible amount");
+Check(EnhancedChangeEngine.Compute(20_001, new BigInteger[] { 3, 7, 10 },
+    maxCoins: 0, nearest: true) is null, "zero maximum cannot produce positive change");
+
+// Maximum-piece DP is linear in the amount even for three or more
+// denominations and very high minimum piece counts.
+var manyTypesHighMinimum = EnhancedChangeEngine.Compute(49_999,
+    new BigInteger[] { 1, 4, 6 }, minCoins: 49_999, nearest: true);
+Check(manyTypesHighMinimum is not null && manyTypesHighMinimum.Covered == 49_999 &&
+      manyTypesHighMinimum.Counts.SequenceEqual(new BigInteger[] { 49_999, 0, 0 }),
+      "many denominations with high minimum uses linear-memory DP");
+var boundedHighMinimum = EnhancedChangeEngine.Compute(100,
+    new BigInteger[] { 1, 4, 6 }, stock: new BigInteger[] { 50, 20, 10 },
+    minCoins: 30, nearest: true);
+Check(boundedHighMinimum is not null && boundedHighMinimum.Covered == 100 &&
+      boundedHighMinimum.TotalCoins == 62 &&
+      boundedHighMinimum.Counts.SequenceEqual(new BigInteger[] { 50, 11, 1 }),
+      "bounded maximum-piece DP respects stock and minimum");
 
 Console.WriteLine("OK: motor, rango, inventario, BigInteger, cercano, batch, JSON, reporte, snapshot.");
 

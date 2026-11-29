@@ -122,6 +122,14 @@ public static class EnhancedChangeEngine
                 : new Answer(normalized.Covered * unit, normalized.Counts);
         }
 
+        // The ordinary ranged DP cannot retain all non-minimal coin counts
+        // at the 200,000 threshold. The two-denomination unlimited closest
+        // solver is exact throughout that boundary, not just above it.
+        if (nearest && stock is null && maxCoins is null && minCoins > 0 &&
+            denominations.Count == 2 && denominations[0] != denominations[1] &&
+            denominations.Max() <= 50_000)
+            return NearestTwoDenominationsUnlimited(amount, denominations, minCoins);
+
         // The ordinary amount-only DP retains just the shortest answer;
         // a positive lower bound can require a longer valid composition.
         // Use the exact Diophantine solver for two distinct denominations.
@@ -156,13 +164,20 @@ public static class EnhancedChangeEngine
 
             if (denominations.Count == 2 && denominations[0] != denominations[1])
             {
-                if (nearest && minCoins == 0 && maxCoins is null)
+                if (nearest && maxCoins is null)
                 {
                     Answer? closest = stock is null
-                        ? NearestTwoDenominationsUnlimited(amount, denominations)
-                        : NearestTwoDenominationsWithStock(amount, denominations, stock);
+                        ? NearestTwoDenominationsUnlimited(amount, denominations, minCoins)
+                        : minCoins == 0
+                            ? NearestTwoDenominationsWithStock(amount, denominations, stock)
+                            : null;
                     if (closest is not null)
                         return closest;
+                    // For unlimited stock and supported small denominations,
+                    // absence of a candidate has already been proved. Otherwise
+                    // preserve the existing fallback for unsupported inputs.
+                    if (stock is null && denominations.Max() <= 50_000)
+                        return null;
                 }
                 return SolveTwoDenominations(amount, denominations, stock, minCoins, maxCoins);
             }
@@ -194,11 +209,14 @@ public static class EnhancedChangeEngine
         for (int i = 0; i < values.Length; i++)
             values[i] = denominations[i] > target ? target + 1 : (int)denominations[i];
 
-        if (minCoins == 0 && maxCoins is null)
+        if (minCoins > 0 && maxCoins is null)
+            return DynamicMaximumCoins(target, values, stock, minCoins, nearest);
+
+        if (minCoins == 0)
         {
-            // Una única tabla DP cubre todos los importes hasta target.
-            // La implementación anterior reconstruía la DP por importe.
-            return DynamicOptimal(target, values, stock, nearest);
+            // The minimum-piece table also proves whether a maximum is met.
+            // For nearest change, skip sums whose optimal plan exceeds it.
+            return DynamicOptimal(target, values, stock, nearest, maxCoins);
         }
 
         // Fast path: when the global optimum already falls within the required
@@ -256,7 +274,94 @@ public static class EnhancedChangeEngine
         return null;
     }
 
-    private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest)
+    // For a positive lower bound and no upper bound, retain the maximum
+    // attainable number of pieces per sum. A sum is feasible exactly when
+    // that maximum reaches minCoins. Unlimited stock uses only linear arrays;
+    // bounded stock uses binary grouping and immutable reconstruction nodes.
+    private static Answer? DynamicMaximumCoins(int target, int[] values,
+        IReadOnlyList<BigInteger>? stock, int minCoins, bool nearest)
+    {
+        int[] maximum = Enumerable.Repeat(-1, target + 1).ToArray();
+        maximum[0] = 0;
+
+        if (stock is null)
+        {
+            int[] previous = new int[target + 1];
+            int[] coin = Enumerable.Repeat(-1, target + 1).ToArray();
+            for (int i = 0; i < values.Length; i++)
+            {
+                int value = values[i];
+                if (value > target) continue;
+                for (int sum = value; sum <= target; sum++)
+                {
+                    if (maximum[sum - value] < 0) continue;
+                    int candidate = maximum[sum - value] + 1;
+                    if (candidate > maximum[sum])
+                    {
+                        maximum[sum] = candidate;
+                        previous[sum] = sum - value;
+                        coin[sum] = i;
+                    }
+                }
+            }
+
+            int covered = target;
+            if (nearest)
+                while (covered > 0 && maximum[covered] < minCoins) covered--;
+            if (maximum[covered] < minCoins || nearest && covered == 0)
+                return null;
+
+            BigInteger[] counts = new BigInteger[values.Length];
+            for (int sum = covered; sum > 0; sum = previous[sum])
+            {
+                if (coin[sum] < 0 || previous[sum] >= sum) return null;
+                counts[coin[sum]]++;
+            }
+            return new Answer(covered, counts);
+        }
+
+        Node?[] plans = new Node?[target + 1];
+        const int maxPlanNodes = 2_000_000;
+        int createdPlanNodes = 0;
+        for (int i = 0; i < values.Length; i++)
+        {
+            int value = values[i];
+            if (value > target) continue;
+            int units = (int)BigInteger.Min(stock[i], target / value);
+            for (int chunk = 1; units > 0;
+                 chunk = chunk > units / 2 ? units : chunk * 2)
+            {
+                int take = Math.Min(units, chunk);
+                units -= take;
+                int cost = take * value;
+                for (int sum = target; sum >= cost; sum--)
+                {
+                    if (maximum[sum - cost] < 0) continue;
+                    int candidate = maximum[sum - cost] + take;
+                    if (candidate > maximum[sum])
+                    {
+                        if (createdPlanNodes >= maxPlanNodes)
+                            throw new NotSupportedException(
+                                "Demasiados estados de reconstrucción para el inventario limitado.");
+                        maximum[sum] = candidate;
+                        plans[sum] = new Node(plans[sum - cost], i, take);
+                        createdPlanNodes++;
+                    }
+                }
+            }
+        }
+
+        int boundedCovered = target;
+        if (nearest)
+            while (boundedCovered > 0 && maximum[boundedCovered] < minCoins)
+                boundedCovered--;
+        if (maximum[boundedCovered] < minCoins ||
+            nearest && boundedCovered == 0)
+            return null;
+        return new Answer(boundedCovered, Extract(plans[boundedCovered], values.Length));
+    }
+
+    private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest, int? maxCoins = null)
     {
         const int inf = int.MaxValue / 4;
         int[] minimum = Enumerable.Repeat(inf, target + 1).ToArray();
@@ -295,8 +400,10 @@ public static class EnhancedChangeEngine
         }
         int covered = target;
         if (nearest)
-            while (covered > 0 && minimum[covered] == inf) --covered;
-        if (minimum[covered] == inf || nearest && covered == 0) return null;
+            while (covered > 0 && (minimum[covered] == inf ||
+                maxCoins.HasValue && minimum[covered] > maxCoins.Value)) --covered;
+        if (minimum[covered] == inf || nearest && covered == 0 ||
+            maxCoins.HasValue && minimum[covered] > maxCoins.Value) return null;
         return new Answer(covered, Extract(plans[covered], values.Length));
     }
 
@@ -437,26 +544,33 @@ public static class EnhancedChangeEngine
 
     /// <summary>
     /// Exact nearest amount for two unlimited positive denominations <= 50,000
-    /// with no coin-count constraints. The largest denomination alone gives
-    /// the reachable lower bound floor(amount / largest) * largest. Every
-    /// reachable value is a multiple of gcd, so at most largest/gcd exact
-    /// Diophantine candidates need consideration, independently of BigInteger size.
+    /// with a minimum coin count and no maximum. Starting with minCoins
+    /// copies of the smaller denomination, then filling with the largest,
+    /// gives a feasible lower bound whenever any change is possible. It is
+    /// less than one largest denomination below the request. Every feasible
+    /// value is a multiple of gcd; at most largest/gcd exact candidates
+    /// therefore need consideration independently of BigInteger size.
     /// Other cases retain their existing solver or explicit limitations.
     /// </summary>
     private static Answer? NearestTwoDenominationsUnlimited(
-        BigInteger amount, IReadOnlyList<BigInteger> denominations)
+        BigInteger amount, IReadOnlyList<BigInteger> denominations, int minCoins)
     {
         BigInteger largest = BigInteger.Max(denominations[0], denominations[1]);
         if (largest > 50_000) return null;
+        BigInteger smallest = BigInteger.Min(denominations[0], denominations[1]);
+        BigInteger minimumCost = smallest * minCoins;
+        if (amount < minimumCost) return null;
+
         BigInteger gcd = BigInteger.GreatestCommonDivisor(
             denominations[0], denominations[1]);
         BigInteger candidate = amount - amount % gcd;
-        BigInteger guaranteed = amount / largest * largest;
+        BigInteger guaranteed = minimumCost +
+            (amount - minimumCost) / largest * largest;
 
         while (candidate >= guaranteed && candidate > 0)
         {
             Answer? exact = SolveTwoDenominations(
-                candidate, denominations, null, 0, null);
+                candidate, denominations, null, minCoins, null);
             if (exact is not null) return exact;
             candidate -= gcd;
         }
