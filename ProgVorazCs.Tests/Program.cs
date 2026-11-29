@@ -674,6 +674,28 @@ Check(minimumStillExact is not null && minimumStillExact.Covered == 250_000 &&
       minimumStillExact.TotalCoins == 5,
       "nearest minimum must preserve exact answers");
 
+// Below the amount-DP threshold, a high minimum is still exact.
+var smallHighMinimum = EnhancedChangeEngine.Compute(49_999,
+    new BigInteger[] { 2, 1 }, minCoins: 49_999, nearest: true);
+Check(smallHighMinimum is not null && smallHighMinimum.Covered == 49_999 &&
+      smallHighMinimum.Counts.SequenceEqual(new BigInteger[] { 0, 49_999 }),
+      "small amount with high minimum coin count");
+
+// A maximum alone does not require the costly (sum, count) DP.
+var maximumNearest = EnhancedChangeEngine.Compute(20_001,
+    new BigInteger[] { 3, 7, 10 }, maxCoins: 3, nearest: true);
+Check(maximumNearest is not null && maximumNearest.Covered == 30 &&
+      maximumNearest.TotalCoins == 3, "nearest maximum above constrained DP cap");
+var maximumStock = EnhancedChangeEngine.Compute(20_001,
+    new BigInteger[] { 3, 7, 10 }, stock: new BigInteger[] { 2, 1, 1 },
+    maxCoins: 3, nearest: true);
+Check(maximumStock is not null && maximumStock.Covered == 20 &&
+      maximumStock.TotalCoins == 3, "nearest maximum respects finite stock");
+Check(EnhancedChangeEngine.Compute(20_001, new BigInteger[] { 3, 7, 10 },
+    maxCoins: 3) is null, "exact maximum rejects infeasible amount");
+Check(EnhancedChangeEngine.Compute(20_001, new BigInteger[] { 3, 7, 10 },
+    maxCoins: 0, nearest: true) is null, "zero maximum cannot produce positive change");
+
 Console.WriteLine("OK: motor, rango, inventario, BigInteger, cercano, batch, JSON, reporte, snapshot.");
 
 // GCD normalization must preserve optimality, inventory and nearest change
