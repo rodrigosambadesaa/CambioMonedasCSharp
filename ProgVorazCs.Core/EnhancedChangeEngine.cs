@@ -209,6 +209,9 @@ public static class EnhancedChangeEngine
         for (int i = 0; i < values.Length; i++)
             values[i] = denominations[i] > target ? target + 1 : (int)denominations[i];
 
+        if (minCoins > 0 && maxCoins is null)
+            return DynamicMaximumCoins(target, values, stock, minCoins, nearest);
+
         if (minCoins == 0)
         {
             // The minimum-piece table also proves whether a maximum is met.
@@ -269,6 +272,66 @@ public static class EnhancedChangeEngine
             covered--;
         }
         return null;
+    }
+
+    // For a positive lower bound and no upper bound, retain the maximum
+    // attainable number of pieces per sum. A sum is feasible exactly when
+    // that maximum reaches minCoins. This avoids the (sum, piece-count) state
+    // space while remaining exact for unlimited and finite inventories.
+    private static Answer? DynamicMaximumCoins(int target, int[] values,
+        IReadOnlyList<BigInteger>? stock, int minCoins, bool nearest)
+    {
+        int[] maximum = Enumerable.Repeat(-1, target + 1).ToArray();
+        Node?[] plans = new Node?[target + 1];
+        maximum[0] = 0;
+
+        for (int i = 0; i < values.Length; i++)
+        {
+            int value = values[i];
+            if (value > target) continue;
+
+            if (stock is null)
+            {
+                for (int sum = value; sum <= target; sum++)
+                {
+                    if (maximum[sum - value] < 0) continue;
+                    int candidate = maximum[sum - value] + 1;
+                    if (candidate > maximum[sum])
+                    {
+                        maximum[sum] = candidate;
+                        plans[sum] = new Node(plans[sum - value], i, 1);
+                    }
+                }
+            }
+            else
+            {
+                int units = (int)BigInteger.Min(stock[i], target / value);
+                for (int chunk = 1; units > 0;
+                     chunk = chunk > units / 2 ? units : chunk * 2)
+                {
+                    int take = Math.Min(units, chunk);
+                    units -= take;
+                    int cost = take * value;
+                    for (int sum = target; sum >= cost; sum--)
+                    {
+                        if (maximum[sum - cost] < 0) continue;
+                        int candidate = maximum[sum - cost] + take;
+                        if (candidate > maximum[sum])
+                        {
+                            maximum[sum] = candidate;
+                            plans[sum] = new Node(plans[sum - cost], i, take);
+                        }
+                    }
+                }
+            }
+        }
+
+        int covered = target;
+        if (nearest)
+            while (covered > 0 && maximum[covered] < minCoins) covered--;
+        if (maximum[covered] < minCoins || nearest && covered == 0)
+            return null;
+        return new Answer(covered, Extract(plans[covered], values.Length));
     }
 
     private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest, int? maxCoins = null)
