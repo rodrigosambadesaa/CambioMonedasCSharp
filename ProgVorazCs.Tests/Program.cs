@@ -428,7 +428,9 @@ try
                     "Content-Length: 1000\r\nConnection: close\r\n\r\npartial");
                 await stalled.GetStream().WriteAsync(incompleteBody);
                 await Task.Delay(150);
-                using var requestLimit = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+                // Health must remain responsive while the partial POST is
+                // still waiting for its request deadline to expire.
+                using var requestLimit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 using var stopwatchResponse = await client.GetAsync(url + "/health", requestLimit.Token);
                 Check(stopwatchResponse.IsSuccessStatusCode,
                     "HTTP listener must recover from a stalled request body");
