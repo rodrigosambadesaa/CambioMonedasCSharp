@@ -707,8 +707,8 @@ var boundedHighMinimum = EnhancedChangeEngine.Compute(100,
     new BigInteger[] { 1, 4, 6 }, stock: new BigInteger[] { 50, 20, 10 },
     minCoins: 30, nearest: true);
 Check(boundedHighMinimum is not null && boundedHighMinimum.Covered == 100 &&
-      boundedHighMinimum.TotalCoins == 60 &&
-      boundedHighMinimum.Counts.SequenceEqual(new BigInteger[] { 50, 5, 5 }),
+      boundedHighMinimum.TotalCoins == 62 &&
+      boundedHighMinimum.Counts.SequenceEqual(new BigInteger[] { 50, 11, 1 }),
       "bounded maximum-piece DP respects stock and minimum");
 
 Console.WriteLine("OK: motor, rango, inventario, BigInteger, cercano, batch, JSON, reporte, snapshot.");
