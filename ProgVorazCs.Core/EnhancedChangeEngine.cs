@@ -276,22 +276,22 @@ public static class EnhancedChangeEngine
 
     // For a positive lower bound and no upper bound, retain the maximum
     // attainable number of pieces per sum. A sum is feasible exactly when
-    // that maximum reaches minCoins. This avoids the (sum, piece-count) state
-    // space while remaining exact for unlimited and finite inventories.
+    // that maximum reaches minCoins. Unlimited stock uses only linear arrays;
+    // bounded stock uses binary grouping and immutable reconstruction nodes.
     private static Answer? DynamicMaximumCoins(int target, int[] values,
         IReadOnlyList<BigInteger>? stock, int minCoins, bool nearest)
     {
         int[] maximum = Enumerable.Repeat(-1, target + 1).ToArray();
-        Node?[] plans = new Node?[target + 1];
         maximum[0] = 0;
 
-        for (int i = 0; i < values.Length; i++)
+        if (stock is null)
         {
-            int value = values[i];
-            if (value > target) continue;
-
-            if (stock is null)
+            int[] previous = new int[target + 1];
+            int[] coin = Enumerable.Repeat(-1, target + 1).ToArray();
+            for (int i = 0; i < values.Length; i++)
             {
+                int value = values[i];
+                if (value > target) continue;
                 for (int sum = value; sum <= target; sum++)
                 {
                     if (maximum[sum - value] < 0) continue;
@@ -299,39 +299,60 @@ public static class EnhancedChangeEngine
                     if (candidate > maximum[sum])
                     {
                         maximum[sum] = candidate;
-                        plans[sum] = new Node(plans[sum - value], i, 1);
+                        previous[sum] = sum - value;
+                        coin[sum] = i;
                     }
                 }
             }
-            else
+
+            int covered = target;
+            if (nearest)
+                while (covered > 0 && maximum[covered] < minCoins) covered--;
+            if (maximum[covered] < minCoins || nearest && covered == 0)
+                return null;
+
+            BigInteger[] counts = new BigInteger[values.Length];
+            for (int sum = covered; sum > 0; sum = previous[sum])
             {
-                int units = (int)BigInteger.Min(stock[i], target / value);
-                for (int chunk = 1; units > 0;
-                     chunk = chunk > units / 2 ? units : chunk * 2)
+                if (coin[sum] < 0 || previous[sum] >= sum) return null;
+                counts[coin[sum]]++;
+            }
+            return new Answer(covered, counts);
+        }
+
+        Node?[] plans = new Node?[target + 1];
+        for (int i = 0; i < values.Length; i++)
+        {
+            int value = values[i];
+            if (value > target) continue;
+            int units = (int)BigInteger.Min(stock[i], target / value);
+            for (int chunk = 1; units > 0;
+                 chunk = chunk > units / 2 ? units : chunk * 2)
+            {
+                int take = Math.Min(units, chunk);
+                units -= take;
+                int cost = take * value;
+                for (int sum = target; sum >= cost; sum--)
                 {
-                    int take = Math.Min(units, chunk);
-                    units -= take;
-                    int cost = take * value;
-                    for (int sum = target; sum >= cost; sum--)
+                    if (maximum[sum - cost] < 0) continue;
+                    int candidate = maximum[sum - cost] + take;
+                    if (candidate > maximum[sum])
                     {
-                        if (maximum[sum - cost] < 0) continue;
-                        int candidate = maximum[sum - cost] + take;
-                        if (candidate > maximum[sum])
-                        {
-                            maximum[sum] = candidate;
-                            plans[sum] = new Node(plans[sum - cost], i, take);
-                        }
+                        maximum[sum] = candidate;
+                        plans[sum] = new Node(plans[sum - cost], i, take);
                     }
                 }
             }
         }
 
-        int covered = target;
+        int boundedCovered = target;
         if (nearest)
-            while (covered > 0 && maximum[covered] < minCoins) covered--;
-        if (maximum[covered] < minCoins || nearest && covered == 0)
+            while (boundedCovered > 0 && maximum[boundedCovered] < minCoins)
+                boundedCovered--;
+        if (maximum[boundedCovered] < minCoins ||
+            nearest && boundedCovered == 0)
             return null;
-        return new Answer(covered, Extract(plans[covered], values.Length));
+        return new Answer(boundedCovered, Extract(plans[boundedCovered], values.Length));
     }
 
     private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest, int? maxCoins = null)
