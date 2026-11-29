@@ -209,11 +209,11 @@ public static class EnhancedChangeEngine
         for (int i = 0; i < values.Length; i++)
             values[i] = denominations[i] > target ? target + 1 : (int)denominations[i];
 
-        if (minCoins == 0 && maxCoins is null)
+        if (minCoins == 0)
         {
-            // Una única tabla DP cubre todos los importes hasta target.
-            // La implementación anterior reconstruía la DP por importe.
-            return DynamicOptimal(target, values, stock, nearest);
+            // The minimum-piece table also proves whether a maximum is met.
+            // For nearest change, skip sums whose optimal plan exceeds it.
+            return DynamicOptimal(target, values, stock, nearest, maxCoins);
         }
 
         // Fast path: when the global optimum already falls within the required
@@ -271,7 +271,7 @@ public static class EnhancedChangeEngine
         return null;
     }
 
-    private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest)
+    private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest, int? maxCoins = null)
     {
         const int inf = int.MaxValue / 4;
         int[] minimum = Enumerable.Repeat(inf, target + 1).ToArray();
@@ -310,8 +310,10 @@ public static class EnhancedChangeEngine
         }
         int covered = target;
         if (nearest)
-            while (covered > 0 && minimum[covered] == inf) --covered;
-        if (minimum[covered] == inf || nearest && covered == 0) return null;
+            while (covered > 0 && (minimum[covered] == inf ||
+                maxCoins.HasValue && minimum[covered] > maxCoins.Value)) --covered;
+        if (minimum[covered] == inf || nearest && covered == 0 ||
+            maxCoins.HasValue && minimum[covered] > maxCoins.Value) return null;
         return new Answer(covered, Extract(plans[covered], values.Length));
     }
 
