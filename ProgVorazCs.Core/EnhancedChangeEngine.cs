@@ -321,6 +321,8 @@ public static class EnhancedChangeEngine
         }
 
         Node?[] plans = new Node?[target + 1];
+        const int maxPlanNodes = 2_000_000;
+        int createdPlanNodes = 0;
         for (int i = 0; i < values.Length; i++)
         {
             int value = values[i];
@@ -338,8 +340,12 @@ public static class EnhancedChangeEngine
                     int candidate = maximum[sum - cost] + take;
                     if (candidate > maximum[sum])
                     {
+                        if (createdPlanNodes >= maxPlanNodes)
+                            throw new NotSupportedException(
+                                "Demasiados estados de reconstrucción para el inventario limitado.");
                         maximum[sum] = candidate;
                         plans[sum] = new Node(plans[sum - cost], i, take);
+                        createdPlanNodes++;
                     }
                 }
             }
