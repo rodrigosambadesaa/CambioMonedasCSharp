@@ -696,6 +696,21 @@ Check(EnhancedChangeEngine.Compute(20_001, new BigInteger[] { 3, 7, 10 },
 Check(EnhancedChangeEngine.Compute(20_001, new BigInteger[] { 3, 7, 10 },
     maxCoins: 0, nearest: true) is null, "zero maximum cannot produce positive change");
 
+// Maximum-piece DP is linear in the amount even for three or more
+// denominations and very high minimum piece counts.
+var manyTypesHighMinimum = EnhancedChangeEngine.Compute(49_999,
+    new BigInteger[] { 1, 4, 6 }, minCoins: 49_999, nearest: true);
+Check(manyTypesHighMinimum is not null && manyTypesHighMinimum.Covered == 49_999 &&
+      manyTypesHighMinimum.Counts.SequenceEqual(new BigInteger[] { 49_999, 0, 0 }),
+      "many denominations with high minimum uses linear-memory DP");
+var boundedHighMinimum = EnhancedChangeEngine.Compute(100,
+    new BigInteger[] { 1, 4, 6 }, stock: new BigInteger[] { 50, 20, 10 },
+    minCoins: 30, nearest: true);
+Check(boundedHighMinimum is not null && boundedHighMinimum.Covered == 100 &&
+      boundedHighMinimum.TotalCoins == 60 &&
+      boundedHighMinimum.Counts.SequenceEqual(new BigInteger[] { 50, 5, 5 }),
+      "bounded maximum-piece DP respects stock and minimum");
+
 Console.WriteLine("OK: motor, rango, inventario, BigInteger, cercano, batch, JSON, reporte, snapshot.");
 
 // GCD normalization must preserve optimality, inventory and nearest change
