@@ -789,3 +789,27 @@ Check(residueTight is not null && residueTight.Covered == 6_000_000 &&
 Check(EnhancedChangeEngine.Compute(6_000_001, residueTypes,
     minCoins: 1_000_001, nearest: true) is null,
     "residue impossible minimum");
+
+// Exact large requests must not silently return the nearest smaller amount.
+BigInteger[] exactResidueTypes = [6, 10, 15];
+BigInteger[] exactResidueExpected = [1_000_000, 0, 0];
+var exactResidue = EnhancedChangeEngine.Compute(6_000_000, exactResidueTypes,
+    minCoins: 1_000_000);
+Check(exactResidue is not null && exactResidue.Covered == 6_000_000 &&
+    exactResidue.Counts.SequenceEqual(exactResidueExpected),
+    "exact large minimum feasible");
+Check(EnhancedChangeEngine.Compute(6_000_001, exactResidueTypes,
+    minCoins: 1_000_000) is null, "exact must not return smaller amount");
+BigInteger[] scaledResidueTypes = [600_000, 1_000_000, 1_500_000];
+var scaledResidue = EnhancedChangeEngine.Compute(600_000_000_001, scaledResidueTypes,
+    minCoins: 1_000_000, nearest: true);
+Check(scaledResidue is not null && scaledResidue.Covered == 600_000_000_000 &&
+    scaledResidue.Counts.SequenceEqual(exactResidueExpected),
+    "scaled nearest large minimum feasible");
+Check(EnhancedChangeEngine.Compute(600_000_000_001, scaledResidueTypes,
+    minCoins: 1_000_000) is null, "scaled exact rejects remainder");
+var scaledExactResidue = EnhancedChangeEngine.Compute(600_000_000_000, scaledResidueTypes,
+    minCoins: 1_000_000);
+Check(scaledExactResidue is not null && scaledExactResidue.Covered == 600_000_000_000 &&
+    scaledExactResidue.Counts.SequenceEqual(exactResidueExpected),
+    "scaled exact large minimum feasible");
