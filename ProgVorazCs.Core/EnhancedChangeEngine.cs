@@ -145,7 +145,7 @@ public static class EnhancedChangeEngine
         if (amount > maxDynamicAmount)
         {
             if (nearest && stock is null && maxCoins is null && minCoins > 0 &&
-                TryNearestMinimumResidue(amount, denominations, minCoins, out Answer? residueNearest))
+                TryNearestMinimumResidue(amount, denominations, minCoins, true, out Answer? residueNearest))
                 return residueNearest;
 
             // Certify any exact solution of at most four pieces before costly DP.
@@ -201,11 +201,21 @@ public static class EnhancedChangeEngine
                     if (certified.TotalCoins > (maxCoins ?? int.MaxValue))
                         return null; // Even the global optimum exceeds the maximum.
                     if (minCoins > certified.TotalCoins)
+                    {
+                        if (!nearest && maxCoins is null &&
+                            TryNearestMinimumResidue(amount, denominations, minCoins, false, out Answer? exactMinimum))
+                            return exactMinimum;
                         throw new NotSupportedException(
                             "El mínimo de piezas requiere una búsqueda adicional de soluciones subóptimas.");
+                    }
                 }
             }
-            return GreedyLarge(amount, denominations, stock, minCoins, maxCoins);
+            Answer? greedy = GreedyLarge(amount, denominations, stock, minCoins, maxCoins);
+            if (greedy is not null) return greedy;
+            if (!nearest && stock is null && maxCoins is null && minCoins > 0 &&
+                TryNearestMinimumResidue(amount, denominations, minCoins, false, out Answer? recovered))
+                return recovered;
+            return null;
         }
 
         int target = (int)amount;
@@ -425,7 +435,7 @@ public static class EnhancedChangeEngine
     // pieces when the representative fits. A feasible multiple of m is
     // within m-1 units whenever amount >= m*minCoins.
     private static bool TryNearestMinimumResidue(BigInteger amount,
-        IReadOnlyList<BigInteger> denominations, int minCoins, out Answer? answer)
+        IReadOnlyList<BigInteger> denominations, int minCoins, bool nearest, out Answer? answer)
     {
         answer = null;
         const int modLimit = 1024, typeLimit = 256, valueLimit = 50000;
@@ -469,7 +479,7 @@ public static class EnhancedChangeEngine
                 }
             }
         }
-        for (int delta = 0; delta < m; delta++)
+        for (int delta = 0; delta < (nearest ? m : 1); delta++)
         {
             int target = (rem + m - delta) % m;
             if (penalty[target] == int.MaxValue || penalty[target] + delta > room)
@@ -488,7 +498,7 @@ public static class EnhancedChangeEngine
             answer = new Answer(covered, counts);
             return true;
         }
-        return false;
+        return !nearest;
     }
 
     private static Answer? ResidueOptimalLarge(BigInteger amount,
