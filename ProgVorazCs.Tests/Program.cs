@@ -771,3 +771,21 @@ var oneCoinImpossibleStock = EnhancedChangeEngine.Compute(
     [BigInteger.Zero, BigInteger.Zero], maxCoins: 1, nearest: true);
 Check(oneCoinImpossibleStock is null, "empty stock must not generate change");
 
+
+// Residue graph avoids amount-sized allocations for three or more denominations.
+var residueHugeAmount = BigInteger.Parse("600000000000000000000000000001");
+BigInteger[] residueTypes = [6, 10, 15];
+var residueHuge = EnhancedChangeEngine.Compute(residueHugeAmount, residueTypes,
+    minCoins: 1, nearest: true);
+Check(residueHuge is not null && residueHuge.Covered == residueHugeAmount &&
+    residueHuge.Counts.SequenceEqual(new BigInteger[] {
+        BigInteger.Parse("99999999999999999999999999996"), 1, 1 }),
+    "residue huge exact coverage and maximum pieces");
+var residueTight = EnhancedChangeEngine.Compute(6_000_001, residueTypes,
+    minCoins: 1_000_000, nearest: true);
+Check(residueTight is not null && residueTight.Covered == 6_000_000 &&
+    residueTight.Counts.SequenceEqual(new BigInteger[] { 1_000_000, 0, 0 }),
+    "residue closest feasible lower amount");
+Check(EnhancedChangeEngine.Compute(6_000_001, residueTypes,
+    minCoins: 1_000_001, nearest: true) is null,
+    "residue impossible minimum");
