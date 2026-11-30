@@ -222,24 +222,24 @@ public static class EnhancedChangeEngine
             // Maximum pieces prove coverage, not the best feasible piece count.
             // Optimize the tie at the same amount, with a bounded search budget.
             const int refinementBudget = 1_000_000;
-            int covered = (int)witness.Covered;
+            int refinementTarget = (int)witness.Covered;
             int upper = (int)witness.TotalCoins;
-            if (values.Length > refinementBudget / (covered + 1))
+            if (values.Length > refinementBudget / (refinementTarget + 1))
                 return witness;
-            Answer? shortest = DynamicOptimal(covered, values, stock, false);
+            Answer? shortest = DynamicOptimal(refinementTarget, values, stock, false);
             if (shortest is not null && shortest.TotalCoins >= minCoins)
                 return shortest;
 
-            if (upper <= 301 && covered <= 20_000 &&
-                upper <= refinementBudget / (covered + 1) &&
+            if (upper <= 301 && refinementTarget <= 20_000 &&
+                upper <= refinementBudget / (refinementTarget + 1) &&
                 values.Length <= 32 &&
-                (stock is null || (long)upper * (covered + 1) <= refinementBudget / 8))
+                (stock is null || (long)upper * (refinementTarget + 1) <= refinementBudget / 8))
             {
                 try
                 {
-                    Answer? refined = Compute(covered, denominations, stock,
+                    Answer? refined = Compute(refinementTarget, denominations, stock,
                         minCoins, upper - 1, nearest: false);
-                    if (refined is not null && refined.Covered == covered)
+                    if (refined is not null && refined.Covered == refinementTarget)
                         return refined;
                 }
                 catch (NotSupportedException)
