@@ -144,6 +144,10 @@ public static class EnhancedChangeEngine
         const int maxDynamicAmount = 200_000;
         if (amount > maxDynamicAmount)
         {
+            if (nearest && stock is null && maxCoins is null && minCoins > 0 &&
+                TryNearestMinimumResidue(amount, denominations, minCoins, out Answer? residueNearest))
+                return residueNearest;
+
             // Certify any exact solution of at most four pieces before costly DP.
             // Lack of such a witness is inconclusive, never an impossibility proof.
             if (!nearest)
@@ -415,6 +419,78 @@ public static class EnhancedChangeEngine
     /// The representative's sum must fit within the requested amount; otherwise
     /// the result is not certified and we let the caller use its fallback.
     /// </summary>
+    // In a representation of S, S - m*pieces is the sum of d-m for
+    // smallest denomination m. Lexicographically shortest paths by
+    // (penalty, representative sum) over residues mod m certify maximum
+    // pieces when the representative fits. A feasible multiple of m is
+    // within m-1 units whenever amount >= m*minCoins.
+    private static bool TryNearestMinimumResidue(BigInteger amount,
+        IReadOnlyList<BigInteger> denominations, int minCoins, out Answer? answer)
+    {
+        answer = null;
+        const int modLimit = 1024, typeLimit = 256, valueLimit = 50000;
+        if (denominations.Count < 3 || denominations.Count > typeLimit ||
+            minCoins <= 0 || denominations.Any(d => d <= 0 || d > valueLimit))
+            return false;
+        int[] values = denominations.Select(d => (int)d).ToArray();
+        int m = values.Min(), mi = Array.IndexOf(values, m);
+        if (m > modLimit) return false;
+        BigInteger minCost = (BigInteger)m * minCoins;
+        if (amount < minCost) return true;
+        BigInteger room = amount - minCost;
+        int rem = (int)(amount % m);
+        int[] penalty = Enumerable.Repeat(int.MaxValue, m).ToArray();
+        int[] representative = Enumerable.Repeat(int.MaxValue, m).ToArray();
+        int[] parent = Enumerable.Repeat(-1, m).ToArray();
+        int[] coin = Enumerable.Repeat(-1, m).ToArray();
+        bool[] done = new bool[m];
+        penalty[0] = representative[0] = 0;
+        for (int iteration = 0; iteration < m; iteration++)
+        {
+            int u = -1;
+            for (int i = 0; i < m; i++)
+                if (!done[i] && penalty[i] != int.MaxValue &&
+                    (u < 0 || penalty[i] < penalty[u] ||
+                     penalty[i] == penalty[u] && representative[i] < representative[u]))
+                    u = i;
+            if (u < 0) break;
+            done[u] = true;
+            for (int i = 0; i < values.Length; i++)
+            {
+                int d = values[i], v = (u + d) % m;
+                if (d == m || done[v]) continue;
+                int np = penalty[u] + d - m, nb = representative[u] + d;
+                if (np < penalty[v] || np == penalty[v] && nb < representative[v])
+                {
+                    penalty[v] = np;
+                    representative[v] = nb;
+                    parent[v] = u;
+                    coin[v] = i;
+                }
+            }
+        }
+        for (int delta = 0; delta < m; delta++)
+        {
+            int target = (rem + m - delta) % m;
+            if (penalty[target] == int.MaxValue || penalty[target] + delta > room)
+                continue;
+            // Another path may fit even if the minimal-penalty one does not.
+            // Never skip an uncertified candidate.
+            BigInteger covered = amount - delta;
+            if (representative[target] > covered) return false;
+            BigInteger[] counts = new BigInteger[values.Length];
+            for (int v = target, steps = 0; v != 0; v = parent[v])
+            {
+                if (++steps >= m || coin[v] < 0 || parent[v] < 0) return false;
+                counts[coin[v]]++;
+            }
+            counts[mi] = (covered - representative[target]) / m;
+            answer = new Answer(covered, counts);
+            return true;
+        }
+        return false;
+    }
+
     private static Answer? ResidueOptimalLarge(BigInteger amount,
         IReadOnlyList<BigInteger> denominations)
     {
