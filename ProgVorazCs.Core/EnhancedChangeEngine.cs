@@ -214,7 +214,41 @@ public static class EnhancedChangeEngine
             values[i] = denominations[i] > target ? target + 1 : (int)denominations[i];
 
         if (minCoins > 0 && maxCoins is null)
-            return DynamicMaximumCoins(target, values, stock, minCoins, nearest);
+        {
+            Answer? witness = DynamicMaximumCoins(target, values, stock, minCoins, nearest);
+            if (witness is null || witness.TotalCoins == minCoins)
+                return witness;
+
+            // Maximum pieces prove coverage, not the best feasible piece count.
+            // Optimize the tie at the same amount, with a bounded search budget.
+            const int refinementBudget = 1_000_000;
+            int covered = (int)witness.Covered;
+            int upper = (int)witness.TotalCoins;
+            if (values.Length > refinementBudget / (covered + 1))
+                return witness;
+            Answer? shortest = DynamicOptimal(covered, values, stock, false);
+            if (shortest is not null && shortest.TotalCoins >= minCoins)
+                return shortest;
+
+            if (upper <= 301 && covered <= 20_000 &&
+                upper <= refinementBudget / (covered + 1) &&
+                values.Length <= 32 &&
+                (stock is null || (long)upper * (covered + 1) <= refinementBudget / 8))
+            {
+                try
+                {
+                    Answer? refined = Compute(covered, denominations, stock,
+                        minCoins, upper - 1, nearest: false);
+                    if (refined is not null && refined.Covered == covered)
+                        return refined;
+                }
+                catch (NotSupportedException)
+                {
+                    // Preserve the certified coverage if refinement runs out of budget.
+                }
+            }
+            return witness;
+        }
 
         if (minCoins == 0)
         {
