@@ -510,6 +510,8 @@ foreach (string invalidRateReply in new[]
     Check(rejected, "invalid reference rate was accepted");
 }
 
+Check(!JsonIo.IsValidCurrency(null), "JSON missing currency rejected");
+
 // Standalone CSV and diagnostic modules: preserve quoting and line boundaries.
 Check(CsvIo.Escape("ordinary") == "ordinary", "CSV plain field");
 Check(CsvIo.Escape("a,b") == "\"a,b\"", "CSV comma");
