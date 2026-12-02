@@ -20,8 +20,8 @@ public static class GuiPortable
             string? mode = Read();
             if (mode is null || IsExit(mode)) return 0;
             bool limited;
-            if (mode is "limitado" or "b") limited = true;
-            else if (mode is "ilimitado" or "a") limited = false;
+            if (ProgVorazLocale.IsLimited(mode) || mode == "b") limited = true;
+            else if (ProgVorazLocale.IsUnlimited(mode) || mode == "a") limited = false;
             else { System.Console.WriteLine("Modo no valido."); continue; }
 
             System.Console.WriteLine("Monedas: " + string.Join(", ", repository.LoadCurrencyNames()));
@@ -31,7 +31,7 @@ public static class GuiPortable
             if (requested == "volver") continue;
             string key = PortableServices.MapCurrency(requested);
             CurrencyData? currency = repository.LoadCurrency(key);
-            if (currency is null || !services.Validate(key))
+            if (currency is null || !JsonIo.IsValidCurrency(currency))
             {
                 System.Console.WriteLine("Moneda inexistente o inventario inconsistente.");
                 continue;
@@ -40,7 +40,7 @@ public static class GuiPortable
             while (true)
             {
                 currency = repository.LoadCurrency(key);
-                if (currency is null)
+                if (currency is null || !JsonIo.IsValidCurrency(currency))
                 {
                     System.Console.WriteLine("No se puede cargar el inventario.");
                     break;
@@ -49,7 +49,7 @@ public static class GuiPortable
                 for (int i = 0; i < currency.Denominations.Count; ++i)
                     System.Console.WriteLine((i + 1) + ") " + currency.Denominations[i] +
                         " centimos, stock=" + currency.Stock[i]);
-                System.Console.Write("Accion (calcular/cercano/anadir/quitar/especifico/resumen/historial/volver/salir): ");
+                System.Console.Write("Accion (calcular/limite/cercano/modo/anadir/quitar/especifico/resumen/historial/volver/salir): ");
                 string? action = Read();
                 if (action is null || IsExit(action)) return 0;
                 if (action == "volver") break;
@@ -57,10 +57,19 @@ public static class GuiPortable
                 {
                     switch (action)
                     {
-                        case "calcular": Calculate(repository, currency, limited, false); break;
-                        case "cercano": Calculate(repository, currency, limited, true); break;
-                        case "anadir": Adjust(repository, currency, true); break;
-                        case "quitar": Adjust(repository, currency, false); break;
+                        case "calcular": Calculate(repository, currency, limited, false, false); break;
+                        case "limite": Calculate(repository, currency, limited, false, true); break;
+                        case "cercano": Calculate(repository, currency, limited, true, false); break;
+                        case "modo":
+                            System.Console.Write("Modo (limitado/ilimitado): ");
+                            string? selectedMode = Read();
+                            if (selectedMode is null) return 0;
+                            if (ProgVorazLocale.IsLimited(selectedMode)) limited = true;
+                            else if (ProgVorazLocale.IsUnlimited(selectedMode)) limited = false;
+                            else System.Console.WriteLine("Modo no valido.");
+                            break;
+                        case "anadir" when limited: Adjust(repository, currency, true); break;
+                        case "quitar" when limited: Adjust(repository, currency, false); break;
                         case "especifico": Specific(repository, currency, limited); break;
                         case "resumen": System.Console.WriteLine(services.CurrencySummary(key)); break;
                         case "historial":
@@ -88,41 +97,100 @@ public static class GuiPortable
         System.Console.Write(prompt);
         string? raw = System.Console.ReadLine();
         if (raw is null) { value = BigInteger.Zero; return false; }
-        return BigInteger.TryParse(raw.Trim(), NumberStyles.None,
-            CultureInfo.InvariantCulture, out value) && value >= 0;
+        return BigIntArithmetic.TryParseNonnegative(raw.Trim(), out value);
+    }
+
+    private static bool ParseCount(string text, out int value)
+    {
+        value = 0;
+        return BigIntArithmetic.TryParseNonnegative(text, out BigInteger parsed)
+            && parsed <= int.MaxValue && (value = (int)parsed) >= 0;
+    }
+
+    private static bool TryParseRange(string text, out int min, out int? max)
+    {
+        min = 0;
+        max = null;
+        if (text.Length == 0) return true;
+        if (text.StartsWith('='))
+        {
+            if (!ParseCount(text[1..], out min)) return false;
+            max = min;
+            return true;
+        }
+
+        string[] fields = text.Split('-', 2);
+        if (fields.Length == 1)
+        {
+            if (!ParseCount(fields[0], out int maximum)) return false;
+            max = maximum;
+            return true;
+        }
+
+        if (!ParseCount(fields[0], out min) ||
+            !ParseCount(fields[1], out int upper) || min > upper)
+            return false;
+        max = upper;
+        return true;
     }
 
     private static void Calculate(CurrencyRepository repository, CurrencyData currency,
-        bool limited, bool nearest)
+        bool limited, bool nearest, bool withRange)
     {
         if (!ReadUnsigned("Importe en centimos: ", out BigInteger amount))
         {
             System.Console.WriteLine("Importe invalido.");
             return;
         }
+        int min = 0;
+        int? max = null;
+        if (withRange)
+        {
+            System.Console.Write("Rango (max, min-max, =exacto): ");
+            string? range = System.Console.ReadLine();
+            if (range is null) return;
+            if (!TryParseRange(range.Trim(), out min, out max))
+            {
+                System.Console.WriteLine("Rango invalido.");
+                return;
+            }
+        }
+
         EnhancedChangeEngine.Answer? answer = EnhancedChangeEngine.Compute(amount,
-            currency.Denominations, limited ? currency.Stock : null, nearest: nearest);
+            currency.Denominations, limited ? currency.Stock : null, min, max, nearest);
+        // If an exact solution cannot be obtained, offer the best smaller
+        // result without silently mutating the persisted inventory.
+        if (answer is null && !nearest)
+            answer = EnhancedChangeEngine.Compute(amount, currency.Denominations,
+                limited ? currency.Stock : null, min, max, nearest: true);
         if (answer is null)
         {
             System.Console.WriteLine("No existe cambio con el inventario solicitado.");
             return;
         }
-        if (nearest && answer.Covered != amount)
+        if (answer.Covered != amount)
+            System.Console.WriteLine("Cambio cercano propuesto: " + answer.Covered +
+                " centimos; faltante=" + (amount - answer.Covered));
+
+        System.Console.WriteLine("Cambio calculado: " + answer.Covered +
+            " centimos; piezas=" + answer.TotalCoins);
+        for (int i = 0; i < answer.Counts.Length; ++i)
+            if (!answer.Counts[i].IsZero)
+                System.Console.WriteLine(currency.Denominations[i] + " x " + answer.Counts[i]);
+
+        // Exact and approximate changes are previews unless explicitly
+        // confirmed; unlimited mode never consumes any inventory.
+        if (limited)
         {
-            System.Console.WriteLine("Cambio cercano propuesto: " + answer.Covered + " centimos.");
-            System.Console.Write("Aceptar (si/no): ");
-            if (Read() is not ("si" or "s" or "yes")) return;
+            System.Console.Write("Confirmar consumo (s/n): ");
+            if (Read() is not ("si" or "s" or "yes" or "y")) return;
         }
         if (limited && !repository.TryConsumeStock(currency.Name, answer.Counts, out _))
         {
             System.Console.WriteLine("El stock ha cambiado: operacion rechazada sin consumo parcial.");
             return;
         }
-        System.Console.WriteLine("Cambio calculado: " + answer.Covered +
-            " centimos; piezas=" + answer.TotalCoins);
-        for (int i = 0; i < answer.Counts.Length; ++i)
-            if (!answer.Counts[i].IsZero)
-                System.Console.WriteLine(currency.Denominations[i] + " x " + answer.Counts[i]);
+        if (limited) System.Console.WriteLine("Inventario actualizado.");
     }
 
     private static void Adjust(CurrencyRepository repository, CurrencyData currency, bool add)
@@ -151,8 +219,7 @@ public static class GuiPortable
         if (parts.Length != length) return null;
         BigInteger[] result = new BigInteger[length];
         for (int i = 0; i < parts.Length; ++i)
-            if (!BigInteger.TryParse(parts[i].Trim(), NumberStyles.None,
-                CultureInfo.InvariantCulture, out result[i]) || result[i] < 0)
+            if (!BigIntArithmetic.TryParseNonnegative(parts[i].Trim(), out result[i]))
                 return null;
         return result;
     }
