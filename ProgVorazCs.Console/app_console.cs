@@ -7,6 +7,7 @@ internal static class AppConsole
 {
     public static int Run(string[] args)
     {
+        ProgVorazLocale.InitializeFromEnvironment();
         string? dataRoot = FindDataRoot();
         if (dataRoot is null)
         {
@@ -48,12 +49,12 @@ internal static class AppConsole
             string input = rawInput.Trim();
             string command = TextKey.Normalize(input);
 
-            if (command == "salir")
+            if (ProgVorazLocale.IsExit(command))
             {
                 return false;
             }
 
-            if (command is "modo" or "volver")
+            if (ProgVorazLocale.IsMode(command) || ProgVorazLocale.IsBack(command))
             {
                 return true;
             }
@@ -113,24 +114,24 @@ internal static class AppConsole
             string input = rawInput.Trim();
             string command = TextKey.Normalize(input);
 
-            if (command == "salir")
+            if (ProgVorazLocale.IsExit(command))
             {
                 return false;
             }
 
-            if (command is "volver" or "0")
+            if (ProgVorazLocale.IsBack(command) || command == "0")
             {
                 return true;
             }
 
-            if (command is "especifico" or "specific" or "e" or "2")
+            if (ProgVorazLocale.IsSpecific(command) || command is "e" or "2")
             {
                 if (!RunSpecificForCurrency(repo, currency, currencyKey, limited))
                     return false;
                 continue;
             }
 
-            if (command is "historial" or "history" or "h" or "3")
+            if (ProgVorazLocale.IsHistory(command) || command is "h" or "3")
             {
                 Console.WriteLine("--- HISTORIAL DE TRANSACCIONES ---");
                 foreach (string entry in services.History(30))
@@ -138,7 +139,7 @@ internal static class AppConsole
                 continue;
             }
 
-            if (command is "resumen" or "summary" or "r" or "4")
+            if (ProgVorazLocale.IsSummary(command) || command is "r" or "4")
             {
                 Console.WriteLine(services.CurrencySummary(currencyKey));
                 continue;
@@ -390,23 +391,23 @@ internal static class AppConsole
             string? actionInput = Console.ReadLine();
             if (actionInput is null) return false;
             string action = TextKey.Normalize(actionInput.Trim());
-            if (action == "salir")
+            if (ProgVorazLocale.IsExit(action))
             {
                 return false;
             }
 
-            if (action is "volver" or "modo")
+            if (ProgVorazLocale.IsBack(action) || ProgVorazLocale.IsMode(action))
             {
                 return true;
             }
 
-            if (action is not "anadir" and not "quitar")
+            if (!ProgVorazLocale.IsAdd(action) && !ProgVorazLocale.IsRemove(action))
             {
                 Console.WriteLine("Accion invalida.");
                 continue;
             }
 
-            bool add = action == "anadir";
+            bool add = ProgVorazLocale.IsAdd(action);
 
             Console.Write($"Indice de denominacion (1-{currency.Denominations.Count}): ");
             string? indexInput = Console.ReadLine();
