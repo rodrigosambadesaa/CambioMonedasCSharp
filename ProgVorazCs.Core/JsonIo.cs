@@ -31,6 +31,22 @@ public static class JsonIo
         return true;
     }
 
+    // Match the native C export's portable identifier grammar. Reject names
+    // that cannot be represented consistently by the shared data format.
+    private static bool IsPortableCurrencyName(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return false;
+
+        foreach (char character in name)
+        {
+            if (!(character is >= 'a' and <= 'z' or >= 'A' and <= 'Z'
+                  or >= '0' and <= '9' or '_'))
+                return false;
+        }
+        return true;
+    }
+
     /// <summary>
     /// Export only valid currencies. Denominations and quantities remain
     /// strings so JSON readers cannot silently truncate arbitrary precision.
@@ -43,7 +59,8 @@ public static class JsonIo
         foreach (string name in repository.LoadCurrencyNames())
         {
             CurrencyData? currency = repository.LoadCurrency(name);
-            if (!IsValidCurrency(currency) || currency is null)
+            if (!IsValidCurrency(currency) || currency is null ||
+                !IsPortableCurrencyName(currency.Name))
                 continue;
 
             entries.Add(new
