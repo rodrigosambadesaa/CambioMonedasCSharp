@@ -709,9 +709,25 @@ var boundedHighMinimum = EnhancedChangeEngine.Compute(100,
     new BigInteger[] { 1, 4, 6 }, stock: new BigInteger[] { 50, 20, 10 },
     minCoins: 30, nearest: true);
 Check(boundedHighMinimum is not null && boundedHighMinimum.Covered == 100 &&
-      boundedHighMinimum.TotalCoins == 62 &&
-      boundedHighMinimum.Counts.SequenceEqual(new BigInteger[] { 50, 11, 1 }),
-      "bounded maximum-piece DP respects stock and minimum");
+      boundedHighMinimum.TotalCoins == 30 &&
+      boundedHighMinimum.Counts[0] <= 50 && boundedHighMinimum.Counts[1] <= 20 &&
+      boundedHighMinimum.Counts[2] <= 10 &&
+      boundedHighMinimum.Counts[0] + 4 * boundedHighMinimum.Counts[1] +
+          6 * boundedHighMinimum.Counts[2] == 100,
+      "bounded optimum respects stock and minimum");
+
+var minimumTie = EnhancedChangeEngine.Compute(12, new BigInteger[] { 1, 4, 6 },
+    minCoins: 1, nearest: true);
+Check(minimumTie is not null && minimumTie.Covered == 12 &&
+    minimumTie.TotalCoins == 2, "nearest minimum tie prefers two pieces, not twelve");
+var minimumTieConstrained = EnhancedChangeEngine.Compute(12, new BigInteger[] { 1, 4, 6 },
+    minCoins: 3, nearest: true);
+Check(minimumTieConstrained is not null && minimumTieConstrained.Covered == 12 &&
+    minimumTieConstrained.TotalCoins == 3, "nearest minimum tie prefers three feasible pieces");
+var minimumTieExact = EnhancedChangeEngine.Compute(12, new BigInteger[] { 1, 4, 6 },
+    minCoins: 3);
+Check(minimumTieExact is not null && minimumTieExact.TotalCoins == 3,
+    "exact minimum tie prefers three feasible pieces");
 
 Console.WriteLine("OK: motor, rango, inventario, BigInteger, cercano, batch, JSON, reporte, snapshot.");
 
