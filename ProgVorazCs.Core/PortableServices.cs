@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using System.Text.Json;
 
 namespace ProgVorazCs.Core;
 
@@ -22,10 +21,7 @@ public sealed partial class PortableServices
     public bool Validate(string name)
     {
         CurrencyData? currency = repository.LoadCurrency(MapCurrency(name));
-        return currency is not null && currency.Denominations.Count > 0
-            && currency.Denominations.All(x => x > 0)
-            && currency.Stock.All(x => x >= 0)
-            && currency.Denominations.Zip(currency.Denominations.Skip(1), (a, b) => a > b).All(x => x);
+        return JsonIo.IsValidCurrency(currency);
     }
 
     public static string MapCurrency(string raw)
@@ -33,23 +29,7 @@ public sealed partial class PortableServices
         return ProgVorazLocale.MapCurrency(raw);
     }
 
-    public string StockAsJson()
-    {
-        var entries = new List<object>();
-        foreach (string name in repository.LoadCurrencyNames())
-        {
-            if (!Validate(name)) continue;
-            CurrencyData c = repository.LoadCurrency(name)!;
-            entries.Add(new
-            {
-                nombre = c.Name,
-                denominaciones = c.Denominations.Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray(),
-                stock = c.Stock.Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray()
-            });
-        }
-        return JsonSerializer.Serialize(new { monedas = entries },
-            new JsonSerializerOptions { WriteIndented = true });
-    }
+    public string StockAsJson() => JsonIo.ExportStock(repository);
 
     // Never allow an export or backup to replace ledger, currency tables,
     // history or the sidecar lock. Resolve symlink targets before writing.

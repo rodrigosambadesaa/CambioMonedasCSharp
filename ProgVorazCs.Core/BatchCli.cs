@@ -24,7 +24,7 @@ public sealed partial class PortableServices
             string name = MapCurrency(fields.ElementAtOrDefault(1) ?? "");
             string amountText = fields.ElementAtOrDefault(2) ?? "0";
             string rangeText = fields.ElementAtOrDefault(3) ?? "";
-            if (!BigInteger.TryParse(amountText, NumberStyles.None, CultureInfo.InvariantCulture, out var amount))
+            if (!BigIntArithmetic.TryParseNonnegative(amountText, out var amount))
             {
                 CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "invalid amount" : "monto invalido");
                 DiagnosticLogger.Write(log, "invalid amount: " + amountText);
@@ -37,7 +37,7 @@ public sealed partial class PortableServices
                 continue;
             }
             CurrencyData? currency = repository.LoadCurrency(name);
-            if (currency is null || !Validate(name))
+            if (currency is null || !JsonIo.IsValidCurrency(currency))
             {
                 CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "currency not found" : "moneda no encontrada");
                 DiagnosticLogger.Write(log, "currency not found: " + name);
