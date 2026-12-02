@@ -482,6 +482,27 @@ foreach (string invalidRateReply in new[]
     Check(rejected, "invalid reference rate was accepted");
 }
 
+// Standalone CSV and diagnostic modules: preserve quoting and line boundaries.
+Check(CsvIo.Escape("ordinary") == "ordinary", "CSV plain field");
+Check(CsvIo.Escape("a,b") == "\"a,b\"", "CSV comma");
+Check(CsvIo.Escape("a\"b") == "\"a\"\"b\"", "CSV quote");
+Check(CsvIo.Escape("a\rb") == "\"a\rb\"", "CSV carriage return");
+Check(CsvIo.Escape("a\nb") == "\"a\nb\"", "CSV line feed");
+using (var csvOutput = new StringWriter())
+{
+    CsvIo.WriteHeader(csvOutput, true);
+    CsvIo.WriteRow(csvOutput, "a", "euro", "6", "OK", "a,b");
+    Check(csvOutput.ToString().Contains("mode,currency,amount,result,note"), "CSV header");
+    Check(csvOutput.ToString().Contains("a,euro,6,OK,\"a,b\""), "CSV row");
+}
+using (var diagnosticOutput = new StringWriter())
+{
+    DiagnosticLogger.Write(diagnosticOutput, "bad\r\nentry\0");
+    Check(diagnosticOutput.ToString() == "bad\\r\\nentry?" + Environment.NewLine,
+        "diagnostic injection prevention");
+}
+DiagnosticLogger.Write(null, "disabled");
+
 // Locale API parity: the original C aliases plus the existing C# normalization.
 Check(ProgVorazLocale.SetFromCode("English"), "locale English");
 Check(ProgVorazLocale.IsEnglish() && ProgVorazLocale.Code() == "en", "locale code");

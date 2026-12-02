@@ -8,7 +8,7 @@ public sealed partial class PortableServices
 {
     public void RunBatch(TextReader input, TextWriter output, bool english = false, TextWriter? log = null)
     {
-        output.WriteLine(english ? "mode,currency,amount,result,note" : "modo,moneda,monto,resultado,nota");
+        CsvIo.WriteHeader(output, english);
         bool first = true;
         string? line;
         while ((line = input.ReadLine()) != null)
@@ -26,21 +26,21 @@ public sealed partial class PortableServices
             string rangeText = fields.ElementAtOrDefault(3) ?? "";
             if (!BigInteger.TryParse(amountText, NumberStyles.None, CultureInfo.InvariantCulture, out var amount))
             {
-                WriteRow(output, "", "", amountText, "ERROR", english ? "invalid amount" : "monto invalido");
-                log?.WriteLine("invalid amount: " + amountText);
+                CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "invalid amount" : "monto invalido");
+                DiagnosticLogger.Write(log, "invalid amount: " + amountText);
                 continue;
             }
             if (mode is not ("a" or "b" or "c"))
             {
-                WriteRow(output, "", "", amountText, "ERROR", english ? "invalid mode" : "modo invalido");
-                log?.WriteLine("invalid mode: " + mode);
+                CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "invalid mode" : "modo invalido");
+                DiagnosticLogger.Write(log, "invalid mode: " + mode);
                 continue;
             }
             CurrencyData? currency = repository.LoadCurrency(name);
             if (currency is null || !Validate(name))
             {
-                WriteRow(output, "", "", amountText, "ERROR", english ? "currency not found" : "moneda no encontrada");
-                log?.WriteLine("currency not found: " + name);
+                CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "currency not found" : "moneda no encontrada");
+                DiagnosticLogger.Write(log, "currency not found: " + name);
                 continue;
             }
             int min = 0;
@@ -57,7 +57,7 @@ public sealed partial class PortableServices
                         CultureInfo.InvariantCulture, out int _);
                 if (!validLower || !validUpper || exact && limits.Length != 1)
                 {
-                    WriteRow(output, "", name, amountText, "ERROR", "rango invalido");
+                    CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "invalid range" : "rango invalido");
                     continue;
                 }
                 if (limits.Length == 2)
@@ -67,7 +67,7 @@ public sealed partial class PortableServices
                         CultureInfo.InvariantCulture);
                     if (lower > upper)
                     {
-                        WriteRow(output, "", name, amountText, "ERROR", "rango invalido");
+                        CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "invalid range" : "rango invalido");
                         continue;
                     }
                     min = lower;
@@ -89,32 +89,23 @@ public sealed partial class PortableServices
             }
             catch (ArgumentException)
             {
-                WriteRow(output, "", name, amountText, "ERROR", "rango invalido");
+                CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "invalid range" : "rango invalido");
                 continue;
             }
             catch (NotSupportedException)
             {
-                WriteRow(output, "", name, amountText, "ERROR", "rango demasiado grande");
+                CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "range too large" : "rango demasiado grande");
                 continue;
             }
             if (answer is null)
             {
-                WriteRow(output, "", name, amountText, "NO", english ? "no solution" : "sin solucion");
+                CsvIo.WriteRow(output, "", name, amountText, "NO", english ? "no solution" : "sin solucion");
                 continue;
             }
             string details = string.Join("", currency.Denominations.Take(8)
                 .Select((denomination, i) => denomination + ":" + answer.Counts[i] + ";"));
-            WriteRow(output, "", name, amountText, "OK total=" + answer.TotalCoins, details);
+            CsvIo.WriteRow(output, "", name, amountText, "OK total=" + answer.TotalCoins, details);
         }
     }
 
-    private static void WriteRow(TextWriter output, params string[] values)
-    {
-        output.WriteLine(string.Join(",", values.Select(value =>
-        {
-            if (value.Contains(',') || value.Contains('"') || value.Contains('\n'))
-                return "\"" + value.Replace("\"", "\"\"") + "\"";
-            return value;
-        })));
-    }
 }
