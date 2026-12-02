@@ -66,6 +66,26 @@ def main():
             assert all(x >= 0 for x in s)
         print(f"Verified lossless stock JSON export for {len(actual)} currencies")
 
+        # Native C and C++ exercise the same fixture. C# stores stock as
+        # decimal strings, so normalize the JSON scalar representation.
+        fixture = Path(temp) / "fixture"
+        fixture.mkdir()
+        (fixture / "monedas.txt").write_text("euro\n0005\n0001\nzero\n000\nunordered\n1\n5\n", encoding="utf-8")
+        (fixture / "stock.txt").write_text("euro\n0009\n0000\nzero\n0001\nunordered\n1\n1\n", encoding="utf-8")
+        command = [str(Path(part).resolve()) if Path(part).exists() else part
+                   for part in sys.argv[1:]]
+        exported = fixture / "result.json"
+        result = subprocess.run([*command, "--export-stock-json", str(exported)],
+                                cwd=fixture, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        normalized = json.loads(exported.read_text(encoding="utf-8"))
+        assert len(normalized["monedas"]) == 1, normalized
+        entry = normalized["monedas"][0]
+        assert entry["nombre"] == "euro", entry
+        assert [int(v) for v in entry["denominaciones"]] == [5, 1], entry
+        assert [int(v) for v in entry["stock"]] == [9, 0], entry
+
+
 
 if __name__ == "__main__":
     main()
