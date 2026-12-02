@@ -168,8 +168,7 @@ public static class CliHost
                 if (conversion + 3 >= args.Length) throw new ArgumentException("Faltan argumentos --convert.");
                 string from = PortableServices.MapCurrency(args[conversion + 1]);
                 string to = PortableServices.MapCurrency(args[conversion + 2]);
-                if (!BigInteger.TryParse(args[conversion + 3], NumberStyles.None,
-                    CultureInfo.InvariantCulture, out var amount) || amount < 0)
+                if (!BigIntArithmetic.TryParseNonnegative(args[conversion + 3], out var amount))
                     throw new ArgumentException("Importe invalido.");
                 decimal rate = ExchangeRates.GetRateAsync(from, to, dataRoot).GetAwaiter().GetResult();
                 BigInteger destinationAmount = ExchangeRates.ConvertCents(amount, rate);
@@ -263,8 +262,7 @@ public static class CliHost
             throw new ArgumentException("Numero incorrecto de cantidades. Se requieren " + required);
         var result = new BigInteger[required];
         for (int i = 0; i < tokens.Length; i++)
-            if (!BigInteger.TryParse(tokens[i], NumberStyles.None,
-                    CultureInfo.InvariantCulture, out result[i]) || result[i] < 0)
+            if (!BigIntArithmetic.TryParseNonnegative(tokens[i], out result[i]))
                 throw new ArgumentException("Cantidad de moneda no valida en indice " + i);
         return result;
     }

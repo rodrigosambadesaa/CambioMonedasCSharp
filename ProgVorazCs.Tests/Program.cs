@@ -529,6 +529,26 @@ Check(ProgVorazLocale.IsExit("QUIT") && ProgVorazLocale.IsBack("back")
     && ProgVorazLocale.IsSpecific("specific") && ProgVorazLocale.IsTraditional("traditional")
     && ProgVorazLocale.IsLimit("limit") && !ProgVorazLocale.IsExit(null), "locale command aliases");
 
+// Native BigInteger arithmetic contract: ASCII grammar, carry and division.
+Check(BigIntArithmetic.TryParseNonnegative("000123", out BigInteger parsed)
+    && parsed == 123, "BigInt normalization");
+foreach (string? invalidInteger in new string?[] { null, "", "-1", "+1", "1.0", "1e2", " 1", "1 ", "1\0", "١" })
+    Check(!BigIntArithmetic.TryParseNonnegative(invalidInteger, out _), "BigInt strict grammar");
+BigInteger carryOperand = BigInteger.Parse("99999999999999999999");
+BigInteger carryProduct = BigIntArithmetic.Multiply(carryOperand, carryOperand);
+Check(carryProduct.ToString() == "9999999999999999999800000000000000000001", "BigInt carry chain");
+var divisionContract = BigIntArithmetic.Divide(carryProduct, carryOperand);
+Check(divisionContract.Quotient == carryOperand && divisionContract.Remainder.IsZero, "BigInt divmod");
+Check(BigIntArithmetic.Add(carryOperand, 1) == BigInteger.Pow(10, 20), "BigInt addition");
+Check(BigIntArithmetic.Subtract(carryOperand, carryOperand).IsZero, "BigInt subtraction");
+Check(BigIntArithmetic.MultiplyDecimalHalfUp(3, 0.5m) == 2, "BigInt half-up");
+Check(BigIntArithmetic.MultiplyDecimalHalfUp(BigInteger.Pow(10, 1000), 1.25m)
+    == 125 * BigInteger.Pow(10, 998), "BigInt 1000-digit decimal conversion");
+try { BigIntArithmetic.Divide(1, 0); throw new Exception("division by zero accepted"); }
+catch (DivideByZeroException) { }
+try { BigIntArithmetic.Subtract(1, 2); throw new Exception("negative subtraction accepted"); }
+catch (ArgumentOutOfRangeException) { }
+
 Check(ExchangeRates.IsoCode("USD") == "USD", "ISO USD");
 Check(ExchangeRates.IsoCode("franco_suizo") == "CHF", "ISO CHF");
 Check(ExchangeRates.ConvertCents(100, 1.09m) == 109, "EUR USD stub");

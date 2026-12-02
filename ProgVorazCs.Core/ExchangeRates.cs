@@ -155,11 +155,6 @@ public static class ExchangeRates
     public static BigInteger ConvertCents(BigInteger amount, decimal rate)
     {
         if (amount < 0 || rate <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
-        int[] bits = decimal.GetBits(rate);
-        BigInteger significand = ((BigInteger)(uint)bits[2] << 64)
-            | ((BigInteger)(uint)bits[1] << 32) | (uint)bits[0];
-        int scale = (bits[3] >> 16) & 0xff;
-        BigInteger divisor = BigInteger.Pow(10, scale);
-        return (amount * significand * 2 + divisor) / (divisor * 2);
+        return BigIntArithmetic.MultiplyDecimalHalfUp(amount, rate);
     }
 }
