@@ -509,9 +509,9 @@ internal static class AppConsole
                 if (!BigInteger.TryParse(raw, NumberStyles.None,
                     CultureInfo.InvariantCulture, out BigInteger amount) || amount < 0)
                     throw new ArgumentException("El importe no es válido.");
-                decimal rate = ExchangeRates.GetRateAsync(from, to,
+                ExactExchangeRate rate = ExchangeRates.GetExactRateAsync(from, to,
                     Environment.CurrentDirectory).GetAwaiter().GetResult();
-                BigInteger converted = ExchangeRates.ConvertCents(amount, rate);
+                BigInteger converted = rate.ConvertCents(amount);
                 string target = PortableServices.MapCurrency(to);
                 CurrencyData data = services.Repository.LoadCurrency(target)
                     ?? throw new ArgumentException("La moneda de destino no existe.");
