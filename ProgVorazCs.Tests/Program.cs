@@ -455,6 +455,33 @@ try
     }
 }
 finally { Directory.Delete(temp, true); }
+// Offline provider-response tests, including malformed and ambiguous JSON.
+Check(ExchangeRates.ParseReferenceRate(
+    System.Text.Encoding.UTF8.GetBytes("""{"base":"EUR","quote":"USD","rate":1.09}"""),
+    "EUR", "USD") == 1.09m, "valid reference rate");
+foreach (string invalidRateReply in new[]
+{
+    """{"base":"EUR","quote":"USD","rate":1.09,"rate":"bad"}""",
+    """{"base":"EUR","base":"EUR","quote":"USD","rate":1.09}""",
+    """{"base":"EUR","quote":"GBP","rate":1.09}""",
+    """{"base":"EUR","quote":"USD","rate":0}""",
+    """{"base":"EUR","quote":"USD","rate":1.2.3}""",
+    new string(' ', 16385)
+})
+{
+    bool rejected = false;
+    try
+    {
+        _ = ExchangeRates.ParseReferenceRate(
+            System.Text.Encoding.UTF8.GetBytes(invalidRateReply), "EUR", "USD");
+    }
+    catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
+    {
+        rejected = true;
+    }
+    Check(rejected, "invalid reference rate was accepted");
+}
+
 Check(ExchangeRates.IsoCode("USD") == "USD", "ISO USD");
 Check(ExchangeRates.IsoCode("franco_suizo") == "CHF", "ISO CHF");
 Check(ExchangeRates.ConvertCents(100, 1.09m) == 109, "EUR USD stub");

@@ -10,6 +10,8 @@ namespace ProgVorazCs.Core;
 /// </summary>
 public static class ExchangeRates
 {
+    private const int MaxProviderBytes = 16 * 1024;
+
     private static readonly HttpClient Client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
@@ -58,28 +60,62 @@ public static class ExchangeRates
             // These are published reference rates, not real-time market quotes.
             string endpoint = "https://api.frankfurter.dev/v2/rate/"
                 + sourceIso.ToLowerInvariant() + "/" + destinationIso.ToLowerInvariant();
-            using HttpResponseMessage response = await Client.GetAsync(endpoint, cancellationToken);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken requestToken = deadline.Token;
+            using HttpResponseMessage response = await Client.GetAsync(endpoint,
+                HttpCompletionOption.ResponseHeadersRead, requestToken);
             response.EnsureSuccessStatusCode();
-            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using JsonDocument doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("base", out JsonElement baseCode)
-                && baseCode.ValueKind == JsonValueKind.String
-                && string.Equals(baseCode.GetString(), sourceIso, StringComparison.OrdinalIgnoreCase)
-                && doc.RootElement.TryGetProperty("quote", out JsonElement quoteCode)
-                && quoteCode.ValueKind == JsonValueKind.String
-                && string.Equals(quoteCode.GetString(), destinationIso, StringComparison.OrdinalIgnoreCase)
-                && doc.RootElement.TryGetProperty("rate", out JsonElement result)
-                && result.ValueKind == JsonValueKind.Number
-                && result.TryGetDecimal(out decimal value) && value > 0)
-                return value;
+            if (response.Content.Headers.ContentLength > MaxProviderBytes)
+                throw new InvalidDataException("Respuesta de tasas excesivamente grande.");
+            await using Stream stream = await response.Content.ReadAsStreamAsync(requestToken);
+            byte[] buffer = new byte[MaxProviderBytes + 1];
+            int used = 0;
+            while (used < buffer.Length)
+            {
+                int count = await stream.ReadAsync(buffer.AsMemory(used), requestToken);
+                if (count == 0) break;
+                used += count;
+            }
+            if (used > MaxProviderBytes)
+                throw new InvalidDataException("Respuesta de tasas excesivamente grande.");
+            return ParseReferenceRate(buffer.AsMemory(0, used), sourceIso, destinationIso);
         }
         catch (Exception exception) when (exception is HttpRequestException or
-            TaskCanceledException or JsonException or IOException or OverflowException)
+            OperationCanceledException or JsonException or IOException or InvalidDataException or OverflowException)
         {
             if (cancellationToken.IsCancellationRequested) throw;
         }
         return LoadStub(sourceIso, destinationIso, root);
+    }
+
+    /// <summary>Validate a bounded provider response without performing network I/O.</summary>
+    public static decimal ParseReferenceRate(ReadOnlyMemory<byte> payload, string sourceIso,
+        string destinationIso)
+    {
+        if (payload.Length > MaxProviderBytes)
+            throw new InvalidDataException("Respuesta de tasas excesivamente grande.");
+        using JsonDocument document = JsonDocument.Parse(payload);
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Formato de respuesta incorrecto.");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+                throw new InvalidDataException("Campo duplicado: " + property.Name);
+        }
+        if (!root.TryGetProperty("base", out JsonElement baseCode)
+            || baseCode.ValueKind != JsonValueKind.String
+            || !string.Equals(baseCode.GetString(), sourceIso, StringComparison.OrdinalIgnoreCase)
+            || !root.TryGetProperty("quote", out JsonElement quoteCode)
+            || quoteCode.ValueKind != JsonValueKind.String
+            || !string.Equals(quoteCode.GetString(), destinationIso, StringComparison.OrdinalIgnoreCase)
+            || !root.TryGetProperty("rate", out JsonElement rate)
+            || rate.ValueKind != JsonValueKind.Number
+            || !rate.TryGetDecimal(out decimal value) || value <= 0)
+            throw new InvalidDataException("Respuesta de tasas invalida.");
+        return value;
     }
 
     public static decimal LoadStub(string fromIso, string toIso, string root)
