@@ -171,14 +171,14 @@ public static class CliHost
                 if (!BigInteger.TryParse(args[conversion + 3], NumberStyles.None,
                     CultureInfo.InvariantCulture, out var amount) || amount < 0)
                     throw new ArgumentException("Importe invalido.");
-                decimal rate = ExchangeRates.GetRateAsync(from, to, dataRoot).GetAwaiter().GetResult();
-                BigInteger destinationAmount = ExchangeRates.ConvertCents(amount, rate);
+                ExactExchangeRate rate = ExchangeRates.GetExactRateAsync(from, to, dataRoot).GetAwaiter().GetResult();
+                BigInteger destinationAmount = rate.ConvertCents(amount);
                 CurrencyData currency = services.Repository.LoadCurrency(to)
                     ?? throw new ArgumentException("Moneda desconocida: " + to);
                 var answer = EnhancedChangeEngine.Compute(destinationAmount, currency.Denominations,
                     args.Contains("--convert-stock") ? currency.Stock : null);
                 if (answer is null) throw new InvalidOperationException("No hay descomposicion exacta.");
-                System.Console.WriteLine("Origen=" + amount + " Destino=" + destinationAmount + " Tasa=" + rate.ToString(CultureInfo.InvariantCulture));
+                System.Console.WriteLine("Origen=" + amount + " Destino=" + destinationAmount + " Tasa=" + rate.Text);
                 for (int i = 0; i < answer.Counts.Length; i++)
                     System.Console.WriteLine(currency.Denominations[i] + ":" + answer.Counts[i]);
                 return 0;

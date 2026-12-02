@@ -455,6 +455,34 @@ try
     }
 }
 finally { Directory.Delete(temp, true); }
+// Verify precision beyond System.Decimal's 28-29 significant digits.
+string exactLiteral = "1." + new string('0', 39) + "1";
+BigInteger exactAmount = BigInteger.Pow(10, 40);
+ExactExchangeRate exactRate = ExactExchangeRate.Parse(exactLiteral);
+Check(exactRate.ConvertCents(exactAmount) == exactAmount + 1, "40-decimal exact rate");
+Check(ExactExchangeRate.Parse("0.5").ConvertCents(1) == 1, "exact half-up");
+Check(ExactExchangeRate.Parse("1.25e-2", true).ConvertCents(200) == 3, "scientific half-up");
+foreach (string invalidRate in new[] { "0", "-1", "1.", ".1", "1.2.3", "1e2", "1 " })
+{
+    bool rejected = false;
+    try { _ = ExactExchangeRate.Parse(invalidRate); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "invalid exact rate: " + invalidRate);
+}
+string exactProviderJson = "{\"base\":\"EUR\",\"quote\":\"USD\",\"rate\":" + exactLiteral + "}";
+Check(ExchangeRates.ParseExactReferenceRate(System.Text.Encoding.UTF8.GetBytes(exactProviderJson),
+    "EUR", "USD").ConvertCents(exactAmount) == exactAmount + 1, "exact provider JSON");
+string exactStubRoot = Path.Combine(Path.GetTempPath(), "progvoraz-exact-rate-" + Guid.NewGuid());
+Directory.CreateDirectory(exactStubRoot);
+try
+{
+    File.WriteAllText(Path.Combine(exactStubRoot, "rates_stub.json"),
+        "{\"EUR_USD\":" + exactLiteral + "}");
+    Check(ExchangeRates.LoadExactStub("EUR", "USD", exactStubRoot).ConvertCents(exactAmount)
+        == exactAmount + 1, "exact stub JSON");
+}
+finally { Directory.Delete(exactStubRoot, true); }
+
 // Offline provider-response tests, including malformed and ambiguous JSON.
 Check(ExchangeRates.ParseReferenceRate(
     System.Text.Encoding.UTF8.GetBytes("""{"base":"EUR","quote":"USD","rate":1.09}"""),

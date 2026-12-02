@@ -43,14 +43,20 @@ public static class ExchangeRates
     public static async Task<decimal> GetRateAsync(string from, string to, string root,
         CancellationToken cancellationToken = default)
     {
+        return (await GetExactRateAsync(from, to, root, cancellationToken)).ToDecimal();
+    }
+
+    public static async Task<ExactExchangeRate> GetExactRateAsync(string from, string to, string root,
+        CancellationToken cancellationToken = default)
+    {
         string sourceIso = IsoCode(from);
         string destinationIso = IsoCode(to);
-        if (sourceIso == destinationIso) return 1m;
+        if (sourceIso == destinationIso) return ExactExchangeRate.Parse("1");
 
         // Modo stub: reproducible, sin red, utilizado en CI.
         if (string.Equals(Environment.GetEnvironmentVariable("PROGVORAZ_EXCHANGE_SOURCE"),
             "stub", StringComparison.OrdinalIgnoreCase))
-            return LoadStub(sourceIso, destinationIso, root);
+            return LoadExactStub(sourceIso, destinationIso, root);
 
         // Replica el proveedor opcional del original en C. Si la API exige una
         // clave o devuelve error, se usa la configuración local sin inventar tasas.
@@ -79,19 +85,25 @@ public static class ExchangeRates
             }
             if (used > MaxProviderBytes)
                 throw new InvalidDataException("Respuesta de tasas excesivamente grande.");
-            return ParseReferenceRate(buffer.AsMemory(0, used), sourceIso, destinationIso);
+            return ParseExactReferenceRate(buffer.AsMemory(0, used), sourceIso, destinationIso);
         }
         catch (Exception exception) when (exception is HttpRequestException or
             OperationCanceledException or JsonException or IOException or InvalidDataException or OverflowException)
         {
             if (cancellationToken.IsCancellationRequested) throw;
         }
-        return LoadStub(sourceIso, destinationIso, root);
+        return LoadExactStub(sourceIso, destinationIso, root);
     }
 
     /// <summary>Validate a bounded provider response without performing network I/O.</summary>
     public static decimal ParseReferenceRate(ReadOnlyMemory<byte> payload, string sourceIso,
         string destinationIso)
+    {
+        return ParseExactReferenceRate(payload, sourceIso, destinationIso).ToDecimal();
+    }
+
+    public static ExactExchangeRate ParseExactReferenceRate(ReadOnlyMemory<byte> payload,
+        string sourceIso, string destinationIso)
     {
         if (payload.Length > MaxProviderBytes)
             throw new InvalidDataException("Respuesta de tasas excesivamente grande.");
@@ -113,12 +125,17 @@ public static class ExchangeRates
             || !string.Equals(quoteCode.GetString(), destinationIso, StringComparison.OrdinalIgnoreCase)
             || !root.TryGetProperty("rate", out JsonElement rate)
             || rate.ValueKind != JsonValueKind.Number
-            || !rate.TryGetDecimal(out decimal value) || value <= 0)
+             )
             throw new InvalidDataException("Respuesta de tasas invalida.");
-        return value;
+        return ExactExchangeRate.Parse(rate.GetRawText(), allowExponent: true);
     }
 
     public static decimal LoadStub(string fromIso, string toIso, string root)
+    {
+        return LoadExactStub(fromIso, toIso, root).ToDecimal();
+    }
+
+    public static ExactExchangeRate LoadExactStub(string fromIso, string toIso, string root)
     {
         string path = Path.Combine(root, "rates_stub.json");
         if (!File.Exists(path))
@@ -142,10 +159,9 @@ public static class ExchangeRates
             if (!names.Add(property.Name))
                 throw new InvalidDataException("Tasa duplicada: " + property.Name);
         if (!document.RootElement.TryGetProperty(fromIso + "_" + toIso, out JsonElement rate)
-            || rate.ValueKind != JsonValueKind.Number || !rate.TryGetDecimal(out decimal value)
-            || value <= 0)
+            || rate.ValueKind != JsonValueKind.Number)
             throw new InvalidDataException("Tasa ausente o invalida: " + fromIso + "_" + toIso);
-        return value;
+        return ExactExchangeRate.Parse(rate.GetRawText());
     }
 
     /// <summary>
