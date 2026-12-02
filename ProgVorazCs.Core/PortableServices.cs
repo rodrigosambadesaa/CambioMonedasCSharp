@@ -30,20 +30,7 @@ public sealed partial class PortableServices
 
     public static string MapCurrency(string raw)
     {
-        string key = TextKey.Normalize(raw).Replace(' ', '_').Replace('-', '_');
-        return key switch
-        {
-            "eur" or "euros" => "euro",
-            "usd" or "dolares" or "dollar" => "dolar",
-            "jpy" or "yenes" => "yen",
-            "gbp" or "libras" => "libra",
-            "chf" => "franco_suizo",
-            "cad" => "dolar_canadiense",
-            "aud" => "dolar_australiano",
-            "cny" or "rmb" => "yuan_chino",
-            "mxn" => "peso_mexicano",
-            _ => key
-        };
+        return ProgVorazLocale.MapCurrency(raw);
     }
 
     public string StockAsJson()
