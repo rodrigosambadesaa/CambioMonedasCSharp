@@ -593,6 +593,35 @@ using (var diagnosticOutput = new StringWriter())
     Check(diagnosticOutput.ToString() == "bad\\r\\nentry?" + Environment.NewLine,
         "diagnostic injection prevention");
 }
+// A malformed late field must not leave a partial row in the output.
+using (var invalidCsv = new StringWriter())
+{
+    bool rejected = false;
+    try
+    {
+        CsvIo.WriteRow(invalidCsv, "valid", null!);
+    }
+    catch (ArgumentNullException)
+    {
+        rejected = true;
+    }
+    Check(rejected && invalidCsv.ToString().Length == 0,
+        "CSV rejects null field before writing");
+}
+using (var closedCsv = new StringWriter())
+{
+    closedCsv.Close();
+    bool rejected = false;
+    try
+    {
+        CsvIo.WriteRow(closedCsv, "valid");
+    }
+    catch (ObjectDisposedException)
+    {
+        rejected = true;
+    }
+    Check(rejected, "CSV propagates writer failure");
+}
 DiagnosticLogger.Write(null, "disabled");
 
 // Locale API parity: the original C aliases plus the existing C# normalization.
