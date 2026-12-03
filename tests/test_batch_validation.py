@@ -61,6 +61,19 @@ def main():
         assert (root / "stock.txt").read_text(encoding="utf-8") == (
             "euro\n5\n5\n5\ndolar\n6\n6\n"
         ), "CSV calculations unexpectedly mutated inventory"
+        invalid = subprocess.run(command, input="a,euro,6,2,ignored\na,euro,6\0,2\na,euro,\na,euro,6,2\n",
+                                 cwd=root, capture_output=True, text=True, timeout=30)
+        assert invalid.returncode == 0, invalid.stderr
+        malformed = list(csv.reader(io.StringIO(invalid.stdout)))
+        assert [row[3] for row in malformed[1:]] == ["ERROR", "ERROR", "ERROR", "OK total=2"], malformed
+        (root / "monedas.txt").write_text("euro\n1\n", encoding="utf-8")
+        (root / "stock.txt").write_text("euro\n1\n", encoding="utf-8")
+        huge = "9" * 300
+        large = subprocess.run(command, input=f"a,euro,{huge},\n", cwd=root,
+                               capture_output=True, text=True, timeout=30)
+        assert large.returncode == 0, large.stderr
+        row = list(csv.reader(io.StringIO(large.stdout)))[1]
+        assert row[3] == "OK total=" + huge and row[4] == "1:" + huge + ";", row
         print(f"PASS: {len(CASES)} CSV rows, exact/range/mode contracts, untouched inventory")
 
 if __name__ == "__main__":

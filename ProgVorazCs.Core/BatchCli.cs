@@ -6,106 +6,170 @@ namespace ProgVorazCs.Core;
 /// <summary>Batch CSV processing, corresponding to batch_cli.c in the C reference.</summary>
 public sealed partial class PortableServices
 {
+    // Match the native input contract: unquoted, at most four fields.
+    // Preserve trailing empty fields and reject controls rather than silently
+    // normalizing invalid monetary quantities.
+    private static string[]? ParseBatchFields(string line)
+    {
+        if (line.Any(c => c < 32 && c != '\t'))
+            return null;
+        string[] fields = line.Split(',');
+        if (fields.Length > 4)
+            return null;
+        for (int i = 0; i < fields.Length; i++)
+            fields[i] = fields[i].Trim(' ', '\t');
+        return fields;
+    }
+
+    private static bool TryBatchCount(string text, out int result)
+    {
+        result = 0;
+        if (text.Length == 0)
+            return false;
+        foreach (char character in text)
+        {
+            if (character < '0' || character > '9')
+                return false;
+            int digit = character - '0';
+            if (result > (int.MaxValue - digit) / 10)
+                return false;
+            result = result * 10 + digit;
+        }
+        return true;
+    }
+
+    private static bool TryBatchRange(string text, out int minimum, out int? maximum)
+    {
+        minimum = 0;
+        maximum = null;
+        if (text.Length == 0)
+            return true;
+
+        bool exact = text[0] == '=';
+        if (exact)
+        {
+            if (!TryBatchCount(text[1..], out minimum))
+                return false;
+            maximum = minimum;
+            return true;
+        }
+
+        int dash = text.IndexOf('-');
+        if (dash < 0)
+        {
+            if (!TryBatchCount(text, out int upper))
+                return false;
+            maximum = upper;
+            return true;
+        }
+
+        if (!TryBatchCount(text[..dash], out minimum) ||
+            !TryBatchCount(text[(dash + 1)..], out int limit) || minimum > limit)
+            return false;
+        maximum = limit;
+        return true;
+    }
+
+    private static void RejectBatchRow(TextWriter output, TextWriter? log,
+        long line, string amount, string note, string diagnostic)
+    {
+        CsvIo.WriteRow(output, "", "", amount, "ERROR", note);
+        DiagnosticLogger.Write(log, diagnostic + " at line " + line.ToString(CultureInfo.InvariantCulture));
+    }
+
     public void RunBatch(TextReader input, TextWriter output, bool english = false, TextWriter? log = null)
     {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
         CsvIo.WriteHeader(output, english);
-        bool first = true;
+        long lineNumber = 0;
         string? line;
         while ((line = input.ReadLine()) != null)
         {
-            string[] fields = line.Split(',', 4).Select(s => s.Trim()).ToArray();
-            if (first && fields[0].Equals("mode", StringComparison.OrdinalIgnoreCase)
-                || first && fields[0].Equals("modo", StringComparison.OrdinalIgnoreCase))
-            { first = false; continue; }
-            first = false;
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            string mode = (fields.ElementAtOrDefault(0) ?? "a").ToLowerInvariant();
-            if (mode.Length == 0) mode = "a";
-            string name = MapCurrency(fields.ElementAtOrDefault(1) ?? "");
-            string amountText = fields.ElementAtOrDefault(2) ?? "0";
-            string rangeText = fields.ElementAtOrDefault(3) ?? "";
-            if (!BigIntArithmetic.TryParseNonnegative(amountText, out var amount))
+            ++lineNumber;
+            string[]? fields = ParseBatchFields(line);
+            if (fields is null)
             {
-                CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "invalid amount" : "monto invalido");
-                DiagnosticLogger.Write(log, "invalid amount: " + amountText);
+                RejectBatchRow(output, log, lineNumber, "", english ? "invalid row" : "fila invalida",
+                    "invalid CSV row");
                 continue;
             }
+
+            if (fields.Length == 1 && fields[0].Length == 0)
+                continue;
+            if (lineNumber == 1 && (fields[0].Equals("mode", StringComparison.OrdinalIgnoreCase) ||
+                fields[0].Equals("modo", StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            string mode = fields[0].ToLowerInvariant();
+            if (mode.Length == 0)
+                mode = "a";
+            string amountText = fields.ElementAtOrDefault(2) ?? "0";
             if (mode is not ("a" or "b" or "c"))
             {
-                CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "invalid mode" : "modo invalido");
-                DiagnosticLogger.Write(log, "invalid mode: " + mode);
+                RejectBatchRow(output, log, lineNumber, amountText, english ? "invalid mode" : "modo invalido",
+                    "invalid mode");
                 continue;
             }
+
+            if (!TryBatchRange(fields.ElementAtOrDefault(3) ?? "", out int min, out int? max))
+            {
+                RejectBatchRow(output, log, lineNumber, amountText, english ? "invalid range" : "rango invalido",
+                    "invalid range");
+                continue;
+            }
+
+            if (!BigIntArithmetic.TryParseNonnegative(amountText, out BigInteger amount))
+            {
+                RejectBatchRow(output, log, lineNumber, amountText, english ? "invalid amount" : "monto invalido",
+                    "invalid amount");
+                continue;
+            }
+
+            string name = MapCurrency(fields.ElementAtOrDefault(1) ?? "");
             CurrencyData? currency = repository.LoadCurrency(name);
             if (currency is null || !JsonIo.IsValidCurrency(currency))
             {
-                CsvIo.WriteRow(output, "", "", amountText, "ERROR", english ? "currency not found" : "moneda no encontrada");
-                DiagnosticLogger.Write(log, "currency not found: " + name);
+                RejectBatchRow(output, log, lineNumber, amountText,
+                    english ? "currency not found" : "moneda no encontrada", "currency not found");
                 continue;
-            }
-            int min = 0;
-            int? max = null;
-            if (rangeText.Length != 0)
-            {
-                bool exact = rangeText.StartsWith("=", StringComparison.Ordinal);
-                string specification = exact ? rangeText[1..] : rangeText;
-                string[] limits = specification.Split('-', 2);
-                bool validLower = int.TryParse(limits[0], NumberStyles.None,
-                    CultureInfo.InvariantCulture, out int lower);
-                bool validUpper = limits.Length == 1 ||
-                    int.TryParse(limits[1], NumberStyles.None,
-                        CultureInfo.InvariantCulture, out int _);
-                if (!validLower || !validUpper || exact && limits.Length != 1)
-                {
-                    CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "invalid range" : "rango invalido");
-                    continue;
-                }
-                if (limits.Length == 2)
-                {
-                    // Both values were parsed above; neither may be negative or inverted.
-                    int upper = int.Parse(limits[1], NumberStyles.None,
-                        CultureInfo.InvariantCulture);
-                    if (lower > upper)
-                    {
-                        CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "invalid range" : "rango invalido");
-                        continue;
-                    }
-                    min = lower;
-                    max = upper;
-                }
-                else
-                {
-                    max = lower;
-                    if (exact) min = lower;
-                }
             }
 
             EnhancedChangeEngine.Answer? answer;
             try
             {
                 answer = EnhancedChangeEngine.Compute(amount, currency.Denominations,
-                    mode.Equals("b", StringComparison.OrdinalIgnoreCase) ||
-                    mode.Equals("c", StringComparison.OrdinalIgnoreCase) ? currency.Stock : null, min, max);
+                    mode == "a" ? null : currency.Stock, min, max);
             }
             catch (ArgumentException)
             {
-                CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "invalid range" : "rango invalido");
+                RejectBatchRow(output, log, lineNumber, amountText, english ? "invalid range" : "rango invalido",
+                    "invalid range");
                 continue;
             }
             catch (NotSupportedException)
             {
-                CsvIo.WriteRow(output, "", name, amountText, "ERROR", english ? "range too large" : "rango demasiado grande");
+                RejectBatchRow(output, log, lineNumber, amountText,
+                    english ? "range too large" : "rango demasiado grande", "range too large");
                 continue;
             }
             if (answer is null)
             {
                 CsvIo.WriteRow(output, "", name, amountText, "NO", english ? "no solution" : "sin solucion");
+                DiagnosticLogger.Write(log, "no solution at line " + lineNumber);
                 continue;
             }
-            string details = string.Join("", currency.Denominations.Take(8)
-                .Select((denomination, i) => denomination + ":" + answer.Counts[i] + ";"));
-            CsvIo.WriteRow(output, "", name, amountText, "OK total=" + answer.TotalCoins, details);
-        }
-    }
 
+            // Preserve the established first-eight-denomination contract
+            // without truncating arbitrary-precision integers.
+            string details = string.Join("", currency.Denominations.Take(8)
+                .Select((denomination, i) => denomination.ToString(CultureInfo.InvariantCulture) + ":" +
+                    answer.Counts[i].ToString(CultureInfo.InvariantCulture) + ";"));
+            CsvIo.WriteRow(output, "", name, amountText,
+                "OK total=" + answer.TotalCoins.ToString(CultureInfo.InvariantCulture), details);
+            DiagnosticLogger.Write(log, "OK at line " + lineNumber);
+        }
+
+        output.Flush();
+    }
 }
