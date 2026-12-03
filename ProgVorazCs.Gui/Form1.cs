@@ -18,6 +18,9 @@ public partial class Form1 : Form
     private TextBox txtPayment = null!;
     private TextBox txtReceived = null!;
     private TextBox txtReturned = null!;
+    private TextBox txtBatch = null!;
+    private Button btnBatchAdd = null!;
+    private Button btnBatchRemove = null!;
     private CheckBox chkRegister = null!;
     private RadioButton rbLimited = null!;
     private RadioButton rbUnlimited = null!;
@@ -86,11 +89,16 @@ public partial class Form1 : Form
         Button btnSpecific = new() { Left = 800, Top = 500, Width = 165, Text = "Aplicar intercambio" };
         Button btnSummary = new() { Left = 975, Top = 500, Width = 165, Text = "Resumen stock" };
 
+        Label lblBatch = new() { Left = 800, Top = 540, Width = 340, Text = "Lote: una cantidad por denominacion" };
+        txtBatch = new TextBox { Left = 800, Top = 568, Width = 340 };
+        btnBatchAdd = new Button { Left = 800, Top = 605, Width = 165, Text = "Anadir lote" };
+        btnBatchRemove = new Button { Left = 975, Top = 605, Width = 165, Text = "Quitar lote" };
+
         Controls.AddRange([
             lblCurrency, cmbCurrency, btnLoad, btnReload, rbLimited, rbUnlimited,
             lstStock, lblAdmin, cmbDenomination, txtDelta, btnAdd, btnRemove,
             lblReturn, txtAmount, btnCalculate, lblRange, txtRange, chkRegister, lblPayment, txtPayment, lstResult,
-            lblSpecific, lblReceived, txtReceived, lblReturned, txtReturned, btnSpecific, btnSummary
+            lblSpecific, lblReceived, txtReceived, lblReturned, txtReturned, btnSpecific, btnSummary, lblBatch, txtBatch, btnBatchAdd, btnBatchRemove
         ]);
 
         btnLoad.Click += (_, _) => LoadSelectedCurrency();
@@ -100,6 +108,8 @@ public partial class Form1 : Form
         btnCalculate.Click += (_, _) => CalculateChange();
         btnSpecific.Click += (_, _) => ApplySpecific();
         btnSummary.Click += (_, _) => ShowSummary();
+        btnBatchAdd.Click += (_, _) => ApplyBatch(add: true);
+        btnBatchRemove.Click += (_, _) => ApplyBatch(add: false);
         chkRegister.CheckedChanged += (_, _) => txtPayment.Enabled = chkRegister.Checked;
         rbLimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
         rbUnlimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
@@ -147,6 +157,10 @@ public partial class Form1 : Form
     {
         lstStock.Items.Clear();
         cmbDenomination.Items.Clear();
+        bool canEdit = current is not null && IsLimitedMode;
+        txtBatch.Enabled = canEdit;
+        btnBatchAdd.Enabled = canEdit;
+        btnBatchRemove.Enabled = canEdit;
 
         if (current is null)
         {
@@ -458,6 +472,74 @@ public partial class Form1 : Form
         current.Stock = persisted;
         RefreshStockView();
         lstResult.Items.Add("Intercambio aplicado y stock actualizado.");
+    }
+
+    private void ApplyBatch(bool add)
+    {
+        if (current is null || !IsLimitedMode)
+            return;
+
+        CurrencyData? latest = repo.LoadCurrency(currentKey);
+        if (latest is null || !JsonIo.IsValidCurrency(latest))
+        {
+            MessageBox.Show("Inventario no disponible.", "Lote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!latest.Denominations.SequenceEqual(current.Denominations))
+        {
+            current = latest;
+            RefreshStockView();
+            MessageBox.Show("Denominaciones modificadas. Revisa las cantidades introducidas.",
+                "Lote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        BigInteger[]? deltas = ParseCounts(txtBatch.Text, latest.Denominations.Count);
+        if (deltas is null)
+        {
+            MessageBox.Show("Introduce una cantidad valida por denominacion.",
+                "Lote", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        BigInteger total = TotalValue(latest, deltas);
+        lstResult.Items.Clear();
+        lstResult.Items.Add((add ? "Entrada por lote: " : "Retirada por lote: ") + total + " c");
+        for (int index = 0; index < deltas.Length; ++index)
+        {
+            if (!deltas[index].IsZero)
+                lstResult.Items.Add($"{latest.Denominations[index]} c: {(add ? "+" : "-")}{deltas[index]}");
+        }
+
+        if (total.IsZero)
+        {
+            lstResult.Items.Add("Lote vacio: stock sin cambios.");
+            return;
+        }
+
+        if (MessageBox.Show("Confirmar todas las cantidades del lote?", "Ajuste por lote",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            lstResult.Items.Add("Operacion cancelada: stock sin cambios.");
+            return;
+        }
+
+        List<BigInteger>? denominations = repo.LoadDenominations(currentKey);
+        if (denominations is null || !denominations.SequenceEqual(latest.Denominations) ||
+            !repo.TryAdjustStockBatch(currentKey, deltas, add, out List<BigInteger> persisted))
+        {
+            lstResult.Items.Add("Lote rechazado: no se ha aplicado ninguna cantidad.");
+            MessageBox.Show("Inventario insuficiente o modificado.",
+                "Lote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        current = latest;
+        current.Stock = persisted;
+        RefreshStockView();
+        lstResult.Items.Add("Lote aplicado en una sola transaccion.");
+        txtBatch.Clear();
     }
 
     private static string? FindDataRoot()
