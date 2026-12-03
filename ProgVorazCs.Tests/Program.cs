@@ -305,6 +305,22 @@ try
         [1,0,0], [0,0,5], out var resetExchange), "inversa atomica");
     Check(resetExchange.SequenceEqual([new BigInteger(4),new BigInteger(2),BigInteger.Zero]),
         "restaura inventario para el resto de pruebas");
+    Check(!service.Repository.TryExchangeStock("euro", [0,0,1], [1,0,0], out _),
+        "direct repository exchange rejects unequal value");
+    Check(service.Repository.LoadStock("euro")!.SequenceEqual(resetExchange),
+        "unequal direct exchange leaves stock unchanged");
+    Check(service.Repository.TryAdjustStockBatch("euro", [2,3,4], true, out var batchBalance),
+        "atomic batch addition");
+    Check(batchBalance.SequenceEqual([new BigInteger(6), new BigInteger(5), new BigInteger(4)]),
+        "batch addition exact balance");
+    Check(!service.Repository.TryAdjustStockBatch("euro", [1,6,1], false, out _),
+        "batch rejects insufficient later denomination");
+    Check(service.Repository.LoadStock("euro")!.SequenceEqual(batchBalance),
+        "rejected batch never partially consumes stock");
+    Check(service.Repository.TryAdjustStockBatch("euro", [2,3,4], false, out batchBalance),
+        "atomic batch removal");
+    Check(batchBalance.SequenceEqual(resetExchange), "batch restores initial balance");
+
     Check(service.History(10).Count > 0, "historial registra operaciones de stock");
     Check(service.History(10).All(s => s.Contains("Moneda=euro")),
         "historial escrito tras commits");

@@ -71,13 +71,41 @@ public sealed class CurrencyRepository
         return StockLedger.Adjust(stockPath, currencyName, count, index, delta, add, out updated);
     }
 
+    /// <summary>
+    /// Apply a complete denomination vector under the shared stock lock.
+    /// No partial update is published when any quantity is invalid.
+    /// </summary>
+    public bool TryAdjustStockBatch(string currencyName, IReadOnlyList<BigInteger> deltas,
+        bool add, out List<BigInteger> updated)
+    {
+        int count = LoadDenominations(currencyName)?.Count ?? 0;
+        return StockLedger.AdjustBatch(stockPath, currencyName, count, deltas, add, out updated);
+    }
+
     public bool TryExchangeStock(string currencyName,
         IReadOnlyList<BigInteger> received, IReadOnlyList<BigInteger> returned,
         out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Exchange(stockPath, currencyName, count, received, returned,
-            out updated);
+        updated = [];
+        List<BigInteger>? denominations = LoadDenominations(currencyName);
+        if (denominations is null || denominations.Count == 0 ||
+            denominations.Any(d => d <= 0) ||
+            received.Count != denominations.Count || returned.Count != denominations.Count ||
+            received.Any(n => n < 0) || returned.Any(n => n < 0))
+            return false;
+
+        // Enforce equal monetary value in the repository itself, including
+        // callers that bypass the SpecificExchange UI/service facade.
+        BigInteger incoming = BigInteger.Zero, outgoing = BigInteger.Zero;
+        for (int i = 0; i < denominations.Count; i++)
+        {
+            incoming += denominations[i] * received[i];
+            outgoing += denominations[i] * returned[i];
+        }
+        if (incoming != outgoing) return false;
+
+        return StockLedger.Exchange(stockPath, currencyName, denominations.Count,
+            received, returned, out updated);
     }
 
     public CurrencyData? LoadCurrency(string currencyName)
