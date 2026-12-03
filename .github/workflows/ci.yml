@@ -40,6 +40,10 @@ jobs:
           dotnet build ProgVorazCs.Core/ProgVorazCs.Core.csproj --configuration Release
           dotnet build ProgVorazCs.Console/ProgVorazCs.Console.csproj --configuration Release
 
+      - name: Read-only change preview protocol (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: python3 tests/test_change_preview.py dotnet ProgVorazCs.Console/bin/Release/net10.0/ProgVorazCs.Console.dll
+
       - name: Test motor y datos (Linux/macOS)
         if: runner.os != 'Windows'
         env:

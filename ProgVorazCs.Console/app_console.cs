@@ -15,6 +15,9 @@ internal static class AppConsole
             return 1;
         }
 
+        if (args.Length > 0 && args[0] == "--preview-change")
+            return ChangePreview.Run(args, new CurrencyRepository(dataRoot), Console.Out, Console.Error);
+
         int? commandResult = ProgVorazCs.ConsoleApp.CliHost.TryRun(args, dataRoot);
         if (commandResult.HasValue) return commandResult.Value;
 
