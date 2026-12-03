@@ -31,7 +31,7 @@ def main():
         assert "Cambio calculado: 6 centimos" in stdout, stdout
         assert blocks(root / "stock.txt") == initial, "Unlimited mode modified stock"
 
-        stdout = run(dll, root, "limitado\neuro\ncalcular\n1\nvolver\nsalir\n")
+        stdout = run(dll, root, "limitado\neuro\ncalcular\n1\ns\nvolver\nsalir\n")
         assert "Cambio calculado: 1 centimos" in stdout, stdout
         after = blocks(root / "stock.txt")
         for coin, before in initial.items():
@@ -43,6 +43,10 @@ def main():
         stdout = run(dll, root, "limitado\neuro\ncalcular\nincorrecto\n")
         assert "Importe invalido." in stdout, stdout
         assert blocks(root / "stock.txt") == after, "Invalid input modified stock"
+        stdout = run(dll, root, "limitado\neuro\ncalcular\n1\nn\nlimite\n1\n=1\nn\nmodo\nilimitado\ncalcular\n6\nsalir\n")
+        assert "Cambio calculado: 1 centimos; piezas=1" in stdout, stdout
+        assert "Cambio calculado: 6 centimos" in stdout, stdout
+        assert blocks(root / "stock.txt") == after, "Preview unexpectedly modified stock"
         print("C# portable GUI: unlimited, limited, invalid input and EOF passed")
 
 
