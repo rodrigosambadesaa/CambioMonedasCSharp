@@ -402,6 +402,22 @@ try
             using var oversize = new ByteArrayContent(new byte[1024 * 1024 + 1]);
             using var tooLarge = await client.PostAsync(url + "/batch", oversize);
             Check(tooLarge.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge, "HTTP 413");
+            using (var chunked = new HttpRequestMessage(HttpMethod.Post, url + "/batch"))
+            {
+                chunked.Headers.TransferEncodingChunked = true;
+                chunked.Content = new StringContent("a,euro,6,\n");
+                using var rejection = await client.SendAsync(chunked);
+                Check((int)rejection.StatusCode is 400 or 411,
+                    "HTTP chunked upload must be rejected by application or listener");
+            }
+            using (var health = await client.GetAsync(url + "/health"))
+            {
+                Check(health.Headers.TryGetValues("X-Content-Type-Options", out var sniff) &&
+                    sniff.Contains("nosniff"), "HTTP no-sniff");
+                Check(health.Headers.CacheControl?.NoStore == true, "HTTP no-store");
+                Check(await health.Content.ReadAsStringAsync() == "OK", "HTTP recovery after framing error");
+            }
+
 
             int? fdBefore = Directory.Exists("/proc/self/fd")
                 ? Directory.EnumerateFileSystemEntries("/proc/self/fd").Count() : null;
