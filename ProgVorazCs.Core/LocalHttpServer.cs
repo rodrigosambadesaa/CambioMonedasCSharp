@@ -56,14 +56,56 @@ public static class LocalHttpServer
         HttpListenerContext context, CancellationToken cancel)
     {
         try { await HandleAsync(services, context, cancel); }
-        catch (Exception)
+        catch (Exception error)
         {
+            // Diagnostics do not include untrusted request contents.
+            if (!cancel.IsCancellationRequested)
+                Console.Error.WriteLine("HTTP handler: " + error.GetType().Name);
             // One malformed or abruptly disconnected client must not terminate
             // the listener or leave an unobserved request-handler exception.
             try { context.Response.Abort(); }
             catch (HttpListenerException) { }
             catch (ObjectDisposedException) { }
         }
+    }
+
+    // HttpListener parses the request before dispatch. Validate the framing
+    // information it exposes; malformed raw fields may already have been
+    // rejected by the platform and are not accessible to this layer.
+    private static int ValidateFraming(HttpListenerRequest request)
+    {
+        if (request.Headers.GetValues("Transfer-Encoding") is { Length: > 0 })
+            return 400;
+
+        string[]? lengths = request.Headers.GetValues("Content-Length");
+        if (lengths is not null)
+        {
+            if (lengths.Length != 1)
+                return 400;
+            string text = lengths[0].Trim(' ', '\t');
+            if (text.Length == 0)
+                return 400;
+            long parsed = 0;
+            bool excessive = false;
+            foreach (char digit in text)
+            {
+                if (digit is < '0' or > '9')
+                    return 400;
+                int value = digit - '0';
+                if (parsed > (MaxRequestBytes - value) / 10)
+                    excessive = true;
+                if (!excessive)
+                    parsed = parsed * 10 + value;
+            }
+            if (excessive)
+                return 413;
+            if (parsed != request.ContentLength64)
+                return 400;
+        }
+
+        if (request.ContentLength64 > MaxRequestBytes)
+            return 413;
+        return 0;
     }
 
     private static async Task HandleAsync(PortableServices services,
@@ -87,6 +129,14 @@ public static class LocalHttpServer
         {
             string path = context.Request.Url?.AbsolutePath ?? "";
             string method = context.Request.HttpMethod;
+            int framing = ValidateFraming(context.Request);
+            if (framing == 400 || (framing == 413 && !(method == "POST" && path == "/batch")))
+            {
+                context.Response.KeepAlive = false;
+                await SendAsync(context.Response, framing, "text/plain",
+                    framing == 400 ? "Bad Request" : "Payload Too Large", requestToken);
+                return;
+            }
             if (method == "GET" && path == "/health")
             {
                 await SendAsync(context.Response, 200, "text/plain; charset=utf-8", "OK", requestToken);
@@ -128,19 +178,19 @@ public static class LocalHttpServer
                     await SendAsync(context.Response, 413, "text/plain", "Payload Too Large", requestToken);
                     return;
                 }
-                using MemoryStream input = new();
-                byte[] block = new byte[8192];
-                long left = length;
-                while (left > 0)
+                // The validated length fits in a single bounded allocation.
+                // Avoid MemoryStream growth and the second full-size ToArray copy.
+                byte[] input = new byte[(int)length];
+                int offset = 0;
+                while (offset < input.Length)
                 {
                     int n = await context.Request.InputStream.ReadAsync(
-                        block.AsMemory(0, (int)Math.Min(block.Length, left)), requestToken)
+                        input.AsMemory(offset, Math.Min(8192, input.Length - offset)), requestToken)
                         .AsTask().WaitAsync(requestToken);
                     if (n == 0) throw new EndOfStreamException("Peticion HTTP incompleta.");
-                    await input.WriteAsync(block.AsMemory(0, n), requestToken);
-                    left -= n;
+                    offset += n;
                 }
-                string csv = new UTF8Encoding(false, true).GetString(input.ToArray());
+                string csv = new UTF8Encoding(false, true).GetString(input);
                 using StringReader reader = new(csv);
                 using StringWriter writer = new();
                 lock (services) services.RunBatch(reader, writer);
@@ -187,6 +237,7 @@ public static class LocalHttpServer
         string mime, string content, CancellationToken cancel)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(content);
+        response.KeepAlive = false;
         response.StatusCode = status;
         response.ContentType = mime;
         response.ContentLength64 = bytes.Length;
