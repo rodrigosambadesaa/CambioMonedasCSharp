@@ -14,6 +14,9 @@ public partial class Form1 : Form
     private ListBox lstResult = null!;
     private TextBox txtDelta = null!;
     private TextBox txtAmount = null!;
+    private TextBox txtRange = null!;
+    private TextBox txtPayment = null!;
+    private CheckBox chkRegister = null!;
     private RadioButton rbLimited = null!;
     private RadioButton rbUnlimited = null!;
     private Button btnLoad = null!;
@@ -44,7 +47,7 @@ public partial class Form1 : Form
     private void BuildUi()
     {
         Text = "ProgVoraz C# - Interfaz Grafica";
-        ClientSize = new Size(800, 620);
+        ClientSize = new Size(800, 700);
 
         Label lblCurrency = new() { Left = 20, Top = 20, Width = 80, Text = "Moneda:" };
         cmbCurrency = new ComboBox { Left = 100, Top = 16, Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -66,12 +69,17 @@ public partial class Form1 : Form
         txtAmount = new TextBox { Left = 20, Top = 410, Width = 240 };
         btnCalculate = new Button { Left = 270, Top = 408, Width = 150, Text = "Calcular devolucion" };
 
-        lstResult = new ListBox { Left = 20, Top = 450, Width = 760, Height = 150, HorizontalScrollbar = true };
+        Label lblRange = new() { Left = 20, Top = 445, Width = 180, Text = "Rango (max/min-max/=exacto):" };
+        txtRange = new TextBox { Left = 205, Top = 443, Width = 215 };
+        chkRegister = new CheckBox { Left = 20, Top = 478, Width = 185, Text = "Caja (monto = precio)" };
+        Label lblPayment = new() { Left = 210, Top = 480, Width = 55, Text = "Pago:" };
+        txtPayment = new TextBox { Left = 270, Top = 477, Width = 150, Enabled = false };
+        lstResult = new ListBox { Left = 20, Top = 515, Width = 760, Height = 165, HorizontalScrollbar = true };
 
         Controls.AddRange([
             lblCurrency, cmbCurrency, btnLoad, btnReload, rbLimited, rbUnlimited,
             lstStock, lblAdmin, cmbDenomination, txtDelta, btnAdd, btnRemove,
-            lblReturn, txtAmount, btnCalculate, lstResult
+            lblReturn, txtAmount, btnCalculate, lblRange, txtRange, chkRegister, lblPayment, txtPayment, lstResult
         ]);
 
         btnLoad.Click += (_, _) => LoadSelectedCurrency();
@@ -79,6 +87,7 @@ public partial class Form1 : Form
         btnAdd.Click += (_, _) => ApplyStockChange(add: true);
         btnRemove.Click += (_, _) => ApplyStockChange(add: false);
         btnCalculate.Click += (_, _) => CalculateChange();
+        chkRegister.CheckedChanged += (_, _) => txtPayment.Enabled = chkRegister.Checked;
         rbLimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
         rbUnlimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
     }
@@ -109,8 +118,10 @@ public partial class Form1 : Form
 
         currentKey = TextKey.Normalize(selected);
         current = repo.LoadCurrency(currentKey);
-        if (current is null)
+        if (current is null || !JsonIo.IsValidCurrency(current))
         {
+            current = null;
+            RefreshStockView();
             MessageBox.Show("No se pudo cargar moneda/stock.", "Carga", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -168,7 +179,7 @@ public partial class Form1 : Form
             return;
         }
 
-        if (!BigInteger.TryParse(txtDelta.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger delta) || delta < 0)
+        if (!BigIntArithmetic.TryParseNonnegative(txtDelta.Text.Trim(), out BigInteger delta))
         {
             MessageBox.Show("Cantidad invalida.", "Administrador", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
@@ -192,66 +203,129 @@ public partial class Form1 : Form
         RefreshStockView();
     }
 
+    private static bool TryCount(string text, out int count)
+    {
+        count = 0;
+        if (!BigIntArithmetic.TryParseNonnegative(text, out BigInteger value) ||
+            value > int.MaxValue)
+            return false;
+        count = (int)value;
+        return true;
+    }
+
+    private static bool TryRange(string text, out int minimum, out int? maximum)
+    {
+        minimum = 0;
+        maximum = null;
+        text = text.Trim();
+        if (text.Length == 0) return true;
+        if (text.StartsWith('='))
+        {
+            if (!TryCount(text[1..], out minimum)) return false;
+            maximum = minimum;
+            return true;
+        }
+        string[] fields = text.Split('-', 2);
+        if (fields.Length == 1)
+        {
+            if (!TryCount(fields[0], out int upper)) return false;
+            maximum = upper;
+            return true;
+        }
+        if (!TryCount(fields[0], out minimum) ||
+            !TryCount(fields[1], out int upperBound) || minimum > upperBound)
+            return false;
+        maximum = upperBound;
+        return true;
+    }
+
     private void CalculateChange()
     {
         if (current is null)
+            return;
+
+        if (!BigIntArithmetic.TryParseNonnegative(txtAmount.Text.Trim(), out BigInteger amount))
         {
+            MessageBox.Show("Monto o precio invalido.", "Cambio", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        if (!BigInteger.TryParse(txtAmount.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger amount) || amount < 0)
+        if (chkRegister.Checked)
         {
-            MessageBox.Show("Monto invalido.", "Cambio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!BigIntArithmetic.TryParseNonnegative(txtPayment.Text.Trim(), out BigInteger payment) ||
+                payment < amount)
+            {
+                MessageBox.Show("Pago invalido o inferior al precio.", "Caja", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            amount = BigIntArithmetic.Subtract(payment, amount);
+        }
+
+        if (!TryRange(txtRange.Text, out int minimum, out int? maximum))
+        {
+            MessageBox.Show("Rango invalido. Usa max, min-max o =exacto.", "Cambio",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        bool ok;
-        List<BigInteger> solution;
+        // Refresh the snapshot before solving. Publication still revalidates
+        // the latest ledger under its cross-process transaction lock.
+        CurrencyData? latest = repo.LoadCurrency(currentKey);
+        if (latest is null || !JsonIo.IsValidCurrency(latest))
+        {
+            MessageBox.Show("Inventario no disponible.", "Cambio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        current = latest;
+        RefreshStockView();
         lstResult.Items.Clear();
         lstResult.Items.Add($"Cambio solicitado: {amount} c");
 
-        if (IsLimitedMode)
+        EnhancedChangeEngine.Answer? answer = EnhancedChangeEngine.Compute(amount,
+            current.Denominations, IsLimitedMode ? current.Stock : null, minimum, maximum);
+        bool exact = answer is not null;
+        if (!exact)
+            answer = EnhancedChangeEngine.Compute(amount, current.Denominations,
+                IsLimitedMode ? current.Stock : null, minimum, maximum, nearest: true);
+        if (answer is null)
         {
-            ok = ChangeCalculator.ComputeLimited(amount, current.Denominations, current.Stock,
-                out solution, out _);
-            if (ok)
-            {
-                // No mostrar una devolución como realizada si la persistencia
-                // falla o si otra instancia ha agotado el inventario.
-                if (!repo.TryConsumeStock(currentKey, solution, out List<BigInteger> persistedStock))
-                {
-                    current.Stock = repo.LoadStock(currentKey) ?? current.Stock;
-                    lstResult.Items.Add("Operación rechazada: stock modificado o error al guardar.");
-                    RefreshStockView();
-                    MessageBox.Show("No se ha descontado ninguna moneda. Recargue el inventario y reintente.",
-                        "Cambio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                current.Stock = persistedStock;
-            }
-        }
-        else
-        {
-            ok = ChangeCalculator.ComputeUnlimited(amount, current.Denominations, out solution);
-        }
-
-        if (!ok)
-        {
-            lstResult.Items.Add("No existe devolucion exacta para ese monto.");
+            lstResult.Items.Add("No existe devolucion con los parametros actuales.");
             return;
         }
 
-        for (int i = 0; i < current.Denominations.Count; i++)
+        lstResult.Items.Add(exact ? $"Cambio exacto: {answer.Covered} c"
+            : $"Sugerencia cercana: {answer.Covered} c; faltante: {amount - answer.Covered} c");
+        for (int i = 0; i < answer.Counts.Length; ++i)
         {
-            if (solution[i].IsZero)
-            {
-                continue;
-            }
+            if (!answer.Counts[i].IsZero)
+                lstResult.Items.Add($"{current.Denominations[i]} c -> {answer.Counts[i]}");
+        }
+        lstResult.Items.Add($"Total piezas: {answer.TotalCoins}");
 
-            lstResult.Items.Add($"{current.Denominations[i]} c -> {solution[i]}");
+        if (IsLimitedMode && !answer.TotalCoins.IsZero)
+        {
+            // The preview is read-only until the user expressly confirms.
+            DialogResult confirmation = MessageBox.Show("Confirmar consumo de las monedas mostradas?",
+                "Confirmar cambio", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+            if (confirmation != DialogResult.Yes)
+            {
+                lstResult.Items.Add("Operacion cancelada: stock sin cambios.");
+                return;
+            }
+            if (!repo.TryConsumeStock(currentKey, answer.Counts, out List<BigInteger> persistedStock))
+            {
+                lstResult.Items.Add("Operacion rechazada: inventario insuficiente o modificado.");
+                MessageBox.Show("No se ha descontado ninguna moneda. Recargue el inventario.",
+                    "Cambio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            current.Stock = persistedStock;
+            lstResult.Items.Add("Stock actualizado correctamente.");
         }
 
         txtAmount.Clear();
+        txtPayment.Clear();
         RefreshStockView();
     }
 
