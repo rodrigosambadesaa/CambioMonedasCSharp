@@ -16,9 +16,10 @@ public static class GuiPortable
         PortableServices services = new(dataRoot);
         while (true)
         {
-            System.Console.Write("GUI portable - modo (limitado/ilimitado/salir): ");
+            System.Console.Write("GUI portable - modo (limitado/ilimitado/convertir/historial/snapshot/restaurar/reporte/json/salir): ");
             string? mode = Read();
             if (mode is null || IsExit(mode)) return 0;
+            if (RunGlobal(mode, services, dataRoot)) continue;
             bool limited;
             if (ProgVorazLocale.IsLimited(mode) || mode == "b") limited = true;
             else if (ProgVorazLocale.IsUnlimited(mode) || mode == "a") limited = false;
@@ -49,10 +50,11 @@ public static class GuiPortable
                 for (int i = 0; i < currency.Denominations.Count; ++i)
                     System.Console.WriteLine((i + 1) + ") " + currency.Denominations[i] +
                         " centimos, stock=" + currency.Stock[i]);
-                System.Console.Write("Accion (calcular/limite/cercano/modo/anadir/quitar/especifico/resumen/historial/volver/salir): ");
+                System.Console.Write("Accion (calcular/limite/cercano/modo/anadir/quitar/especifico/resumen/historial/convertir/snapshot/restaurar/reporte/json/volver/salir): ");
                 string? action = Read();
                 if (action is null || IsExit(action)) return 0;
                 if (action == "volver") break;
+                if (RunGlobal(action, services, dataRoot)) continue;
                 try
                 {
                     switch (action)
@@ -85,6 +87,91 @@ public static class GuiPortable
                 }
             }
         }
+    }
+
+    // Global operations are available both before and after currency selection.
+    // Reuse protected atomic export and restore methods rather than copying files
+    // directly from the UI.
+    private static bool RunGlobal(string action, PortableServices services, string dataRoot)
+    {
+        try
+        {
+            if (ProgVorazLocale.IsConvert(action))
+                ConvertCurrency(services.Repository, dataRoot);
+            else if (ProgVorazLocale.IsHistory(action))
+                foreach (string line in services.History(20)) System.Console.WriteLine(line);
+            else if (ProgVorazLocale.IsSnapshot(action))
+            {
+                services.Snapshot(Path.Combine(dataRoot, "stock_snapshot.txt"));
+                System.Console.WriteLine("Snapshot creado.");
+            }
+            else if (ProgVorazLocale.IsRestore(action))
+            {
+                System.Console.Write("Confirmar restauracion (s/n): ");
+                if (Read() is "s" or "si" or "yes" or "y")
+                {
+                    services.Restore(Path.Combine(dataRoot, "stock_snapshot.txt"));
+                    System.Console.WriteLine("Stock restaurado.");
+                }
+            }
+            else if (ProgVorazLocale.IsReport(action))
+            {
+                services.ExportReport(Path.Combine(dataRoot, "reporte_global.txt"));
+                System.Console.WriteLine("Reporte generado.");
+            }
+            else if (ProgVorazLocale.IsJson(action))
+            {
+                services.ExportJson(Path.Combine(dataRoot, "stock_out.json"));
+                System.Console.WriteLine("JSON generado.");
+            }
+            else return false;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or
+            InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            System.Console.WriteLine("Operacion rechazada: " + ex.Message);
+        }
+        return true;
+    }
+
+    private static void ConvertCurrency(CurrencyRepository repository, string dataRoot)
+    {
+        System.Console.Write("Moneda origen: ");
+        string? from = Read();
+        if (from is null || IsExit(from)) return;
+        if (!ReadUnsigned("Monto en centimos: ", out BigInteger amount))
+            throw new ArgumentException("Importe invalido.");
+
+        System.Console.Write("Moneda destino: ");
+        string? to = Read();
+        if (to is null || IsExit(to)) return;
+        System.Console.Write("Usar stock destino (s/n): ");
+        string? useStock = Read();
+        if (useStock is null) return;
+
+        string target = PortableServices.MapCurrency(to);
+        CurrencyData currency = repository.LoadCurrency(target)
+            ?? throw new ArgumentException("Moneda destino invalida.");
+        if (!JsonIo.IsValidCurrency(currency))
+            throw new InvalidDataException("Inventario destino invalido.");
+
+        ExactExchangeRate rate = ExchangeRates.GetExactRateAsync(from, to, dataRoot)
+            .GetAwaiter().GetResult();
+        BigInteger converted = rate.ConvertCents(amount);
+        bool limited = useStock is "s" or "si" or "y" or "yes";
+        EnhancedChangeEngine.Answer? answer = EnhancedChangeEngine.Compute(converted,
+            currency.Denominations, limited ? currency.Stock : null);
+        if (answer is null)
+        {
+            System.Console.WriteLine("Sin solucion exacta en moneda destino.");
+            return;
+        }
+
+        // Conversion never writes to the ledger, even in limited mode.
+        System.Console.WriteLine("Origen=" + amount + " Destino=" + converted + " Tasa=" + rate.Text);
+        for (int i = 0; i < answer.Counts.Length; ++i)
+            if (!answer.Counts[i].IsZero)
+                System.Console.WriteLine(currency.Denominations[i] + " x " + answer.Counts[i]);
     }
 
     private static string? Read() =>
@@ -244,6 +331,11 @@ public static class GuiPortable
         {
             System.Console.WriteLine("Cambio especifico rechazado: valores diferentes.");
             return;
+        }
+        if (limited)
+        {
+            System.Console.Write("Confirmar intercambio (s/n): ");
+            if (Read() is not ("si" or "s" or "yes" or "y")) return;
         }
         if (limited && !repository.TryExchangeStock(currency.Name, received, returned, out _))
         {
