@@ -50,7 +50,7 @@ public static class GuiPortable
                 for (int i = 0; i < currency.Denominations.Count; ++i)
                     System.Console.WriteLine((i + 1) + ") " + currency.Denominations[i] +
                         " centimos, stock=" + currency.Stock[i]);
-                System.Console.Write("Accion (calcular/limite/cercano/modo/anadir/quitar/especifico/resumen/historial/convertir/snapshot/restaurar/reporte/json/volver/salir): ");
+                System.Console.Write("Accion (calcular/caja/limite/cercano/modo/anadir/quitar/especifico/resumen/historial/convertir/snapshot/restaurar/reporte/json/volver/salir): ");
                 string? action = Read();
                 if (action is null || IsExit(action)) return 0;
                 if (action == "volver") break;
@@ -60,6 +60,8 @@ public static class GuiPortable
                     switch (action)
                     {
                         case "calcular": Calculate(repository, currency, limited, false, false); break;
+                        case "caja":
+                        case "register": Calculate(repository, currency, limited, false, false, true); break;
                         case "limite": Calculate(repository, currency, limited, false, true); break;
                         case "cercano": Calculate(repository, currency, limited, true, false); break;
                         case "modo":
@@ -222,9 +224,33 @@ public static class GuiPortable
     }
 
     private static void Calculate(CurrencyRepository repository, CurrencyData currency,
-        bool limited, bool nearest, bool withRange)
+        bool limited, bool nearest, bool withRange, bool cashRegister = false)
     {
-        if (!ReadUnsigned("Importe en centimos: ", out BigInteger amount))
+        BigInteger amount;
+        if (cashRegister)
+        {
+            if (!ReadUnsigned("Precio en centimos: ", out BigInteger price))
+            {
+                System.Console.WriteLine("Precio invalido.");
+                return;
+            }
+            if (!ReadUnsigned("Pago en centimos: ", out BigInteger payment))
+            {
+                System.Console.WriteLine("Pago invalido.");
+                return;
+            }
+            if (payment < price)
+            {
+                System.Console.WriteLine("Pago insuficiente.");
+                return;
+            }
+            amount = BigIntArithmetic.Subtract(payment, price);
+            System.Console.WriteLine("Devolucion=" + amount);
+            // Payment denominations are unknown; this operation only returns
+            // change. An exact payment never alters the persisted inventory.
+            if (amount.IsZero) return;
+        }
+        else if (!ReadUnsigned("Importe en centimos: ", out amount))
         {
             System.Console.WriteLine("Importe invalido.");
             return;

@@ -72,6 +72,20 @@ def main():
         stdout = run(dll, root, f"convertir\neuro\n{amount}\ndolar\nn\nsalir\n")
         assert f"Destino={amount+1}" in stdout, stdout
         assert (root / "stock.txt").read_bytes() == before
+        (root / "monedas.txt").write_text("euro\n5\n2\n1\n", encoding="utf-8")
+        (root / "stock.txt").write_text("euro\n2\n3\n4\n", encoding="utf-8")
+        before = (root / "stock.txt").read_bytes()
+        stdout = run(dll, root, "limitado\neuro\ncaja\n3\n10\nn\nsalir\n")
+        assert "Devolucion=7" in stdout and "Cambio calculado: 7 centimos" in stdout, stdout
+        assert (root / "stock.txt").read_bytes() == before
+        stdout = run(dll, root, "limitado\neuro\ncaja\n10\n3\nsalir\n")
+        assert "Pago insuficiente." in stdout, stdout
+        stdout = run(dll, root, "limitado\neuro\ncaja\n10\n10\nsalir\n")
+        assert "Devolucion=0" in stdout, stdout
+        assert (root / "stock.txt").read_bytes() == before
+        stdout = run(dll, root, "limitado\neuro\ncaja\n3\n10\ns\nsalir\n")
+        assert "Inventario actualizado." in stdout, stdout
+        assert blocks(root / "stock.txt")["euro"] == [1, 2, 4]
         print("C# portable GUI: unlimited, limited, invalid input and EOF passed")
 
 
