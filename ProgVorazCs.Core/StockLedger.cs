@@ -185,6 +185,29 @@ internal static class StockLedger
         }, out updated);
     }
 
+    /// <summary>
+    /// All quantities are calculated against the current locked ledger.
+    /// A rejected denomination prevents every write in the batch.
+    /// </summary>
+    public static bool AdjustBatch(string path, string name, int expected,
+        IReadOnlyList<BigInteger> deltas, bool add, out List<BigInteger> updated)
+    {
+        return Apply(path, name, expected, current =>
+        {
+            if (deltas.Count != expected || deltas.Any(v => v < 0))
+                return null;
+
+            BigInteger[] next = new BigInteger[expected];
+            for (int i = 0; i < expected; i++)
+            {
+                next[i] = add ? current[i] + deltas[i] : current[i] - deltas[i];
+                if (next[i] < 0)
+                    return null;
+            }
+            return next;
+        }, out updated);
+    }
+
     private static void ReplaceAtomically(string source, string destination)
     {
         // On Windows an unrelated reader may briefly hold the existing stock
