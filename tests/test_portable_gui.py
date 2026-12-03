@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Smoke-test the C# portable panel without writing to repository stock.txt."""
 import shutil
+import os
+import json
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ def run(dll: Path, directory: Path, stdin: str):
     result = subprocess.run(
         ["dotnet", str(dll), "--gui"], input=stdin, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=directory, timeout=25,
+        env={**os.environ, "PROGVORAZ_EXCHANGE_SOURCE": "stub"},
     )
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
     return result.stdout
@@ -47,6 +50,28 @@ def main():
         assert "Cambio calculado: 1 centimos; piezas=1" in stdout, stdout
         assert "Cambio calculado: 6 centimos" in stdout, stdout
         assert blocks(root / "stock.txt") == after, "Preview unexpectedly modified stock"
+        stdout = run(dll, root, "snapshot\nreporte\njson\nsalir\n")
+        assert "Snapshot creado." in stdout and "Reporte generado." in stdout and "JSON generado." in stdout, stdout
+        assert blocks(root / "stock_snapshot.txt") == after
+        assert json.loads((root / "stock_out.json").read_text())["monedas"]
+        assert (root / "reporte_global.txt").stat().st_size > 0
+        stdout = run(dll, root, "limitado\neuro\ncalcular\n1\ns\nsalir\n")
+        changed = blocks(root / "stock.txt")
+        assert changed != after
+        run(dll, root, "restaurar\nn\nsalir\n")
+        assert blocks(root / "stock.txt") == changed
+        run(dll, root, "restaurar\ns\nsalir\n")
+        assert blocks(root / "stock.txt") == after
+
+        (root / "monedas.txt").write_text("euro\n1\ndolar\n1\n", encoding="utf-8")
+        (root / "stock.txt").write_text("euro\n9\ndolar\n9\n", encoding="utf-8")
+        literal = "1." + "0" * 39 + "1"
+        (root / "rates_stub.json").write_text('{"EUR_USD":' + literal + '}', encoding="utf-8")
+        before = (root / "stock.txt").read_bytes()
+        amount = 10**40
+        stdout = run(dll, root, f"convertir\neuro\n{amount}\ndolar\nn\nsalir\n")
+        assert f"Destino={amount+1}" in stdout, stdout
+        assert (root / "stock.txt").read_bytes() == before
         print("C# portable GUI: unlimited, limited, invalid input and EOF passed")
 
 
