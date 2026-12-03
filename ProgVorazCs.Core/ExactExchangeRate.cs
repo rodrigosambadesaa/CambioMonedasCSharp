@@ -34,7 +34,7 @@ public sealed class ExactExchangeRate
         while (position < text.Length && IsDigit(text[position]))
             digits.Append(text[position++]);
 
-        if (digits.Length == 0)
+        if (digits.Length == 0 || (digits.Length > 1 && digits[0] == '0'))
             throw new InvalidDataException("Tasa invalida.");
 
         int fractional = 0;
@@ -98,7 +98,10 @@ public sealed class ExactExchangeRate
     // Monetary operations use ConvertCents directly instead.
     public decimal ToDecimal()
     {
-        return decimal.Parse(Text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        decimal value = decimal.Parse(Text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (value <= 0m)
+            throw new InvalidDataException("Tasa demasiado pequena para System.Decimal.");
+        return value;
     }
 
     public override string ToString() => Text;

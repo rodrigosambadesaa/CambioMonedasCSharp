@@ -478,7 +478,13 @@ ExactExchangeRate exactRate = ExactExchangeRate.Parse(exactLiteral);
 Check(exactRate.ConvertCents(exactAmount) == exactAmount + 1, "40-decimal exact rate");
 Check(ExactExchangeRate.Parse("0.5").ConvertCents(1) == 1, "exact half-up");
 Check(ExactExchangeRate.Parse("1.25e-2", true).ConvertCents(200) == 3, "scientific half-up");
-foreach (string invalidRate in new[] { "0", "-1", "1.", ".1", "1.2.3", "1e2", "1 " })
+bool underflowRejected = false;
+try { _ = ExactExchangeRate.Parse("1e-100", true).ToDecimal(); }
+catch (InvalidDataException) { underflowRejected = true; }
+Check(underflowRejected, "legacy decimal API rejects silent positive-rate underflow");
+Check(ExactExchangeRate.Parse("1e-100", true).ConvertCents(BigInteger.Pow(10,100)) == 1,
+    "exact rational API still accepts tiny positive rates");
+foreach (string invalidRate in new[] { "0", "-1", "1.", ".1", "1.2.3", "1e2", "1 ", "01" })
 {
     bool rejected = false;
     try { _ = ExactExchangeRate.Parse(invalidRate); }
@@ -496,6 +502,25 @@ try
         "{\"EUR_USD\":" + exactLiteral + "}");
     Check(ExchangeRates.LoadExactStub("EUR", "USD", exactStubRoot).ConvertCents(exactAmount)
         == exactAmount + 1, "exact stub JSON");
+    string fixture = Path.Combine(exactStubRoot, "rates_stub.json");
+    string valid = "{\"EUR_USD\":1.09}";
+    File.WriteAllText(fixture, valid + new string(' ', 16384 - valid.Length));
+    Check(ExchangeRates.LoadExactStub("EUR","USD",exactStubRoot).ConvertCents(100) == 109,
+        "stub exact byte boundary");
+    foreach (string malformed in new[] {
+        valid + new string(' ', 16385 - valid.Length),
+        valid + "\0", "{\"wrapper\":{\"EUR_USD\":1.09}}",
+        "{\"EUR_USD\":1.09,\"OTHER\":2,\"OTHER\":3}",
+        "{\"EUR_USD\":1e0}", "{\"EUR_USD\":1.09,\"meta\":true}"
+    })
+    {
+        File.WriteAllText(fixture, malformed);
+        bool rejectedStub = false;
+        try { _ = ExchangeRates.LoadExactStub("EUR","USD",exactStubRoot); }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
+        { rejectedStub = true; }
+        Check(rejectedStub, "malformed stub rejected");
+    }
 }
 finally { Directory.Delete(exactStubRoot, true); }
 
@@ -510,6 +535,11 @@ foreach (string invalidRateReply in new[]
     """{"base":"EUR","quote":"GBP","rate":1.09}""",
     """{"base":"EUR","quote":"USD","rate":0}""",
     """{"base":"EUR","quote":"USD","rate":1.2.3}""",
+    """{"base":"eur","quote":"USD","rate":1.09}""",
+    """{"base":"EUR","quote":"USD","rate":1.09,"meta":{}}""",
+    """{"base":"EUR","quote":"USD","rate":1.09,"extra":null}""",
+    """{"base":"EUR","quote":"USD","rate":1.09,"x":1,"x":2}""",
+    """{"base":"EUR","quote":"USD","rate":1.09}junk""",
     new string(' ', 16385)
 })
 {
