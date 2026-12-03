@@ -102,27 +102,55 @@ public static class ExchangeRates
         return ParseExactReferenceRate(payload, sourceIso, destinationIso).ToDecimal();
     }
 
+    private static bool IsIso(string code) =>
+        code is not null && code.Length == 3 && code.All(c => c is >= 'A' and <= 'Z');
+
+    // Match the native flat-object wire format. Plain ASCII keys, strings
+    // and numeric values only; nested structures and escaped keys are not
+    // supported by any of the three deterministic rate readers.
+    private static JsonDocument ParseFlatRates(ReadOnlyMemory<byte> payload)
+    {
+        if (payload.IsEmpty || payload.Length > MaxProviderBytes)
+            throw new InvalidDataException("Longitud de documento de tasas invalida.");
+        foreach (byte value in payload.Span)
+            if (value >= 127 || value == (byte)'\\')
+                throw new InvalidDataException("Formato de tasas no admitido.");
+
+        JsonDocument document = JsonDocument.Parse(payload);
+        try
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Formato de tasas incorrecto.");
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (!names.Add(property.Name))
+                    throw new InvalidDataException("Campo duplicado: " + property.Name);
+                if (property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
+                    throw new InvalidDataException("Valor de tasa no admitido.");
+            }
+            return document;
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
     public static ExactExchangeRate ParseExactReferenceRate(ReadOnlyMemory<byte> payload,
         string sourceIso, string destinationIso)
     {
-        if (payload.Length > MaxProviderBytes)
-            throw new InvalidDataException("Respuesta de tasas excesivamente grande.");
-        using JsonDocument document = JsonDocument.Parse(payload);
+        if (!IsIso(sourceIso) || !IsIso(destinationIso))
+            throw new InvalidDataException("Codigo ISO invalido.");
+        using JsonDocument document = ParseFlatRates(payload);
         JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException("Formato de respuesta incorrecto.");
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonProperty property in root.EnumerateObject())
-        {
-            if (!seen.Add(property.Name))
-                throw new InvalidDataException("Campo duplicado: " + property.Name);
-        }
         if (!root.TryGetProperty("base", out JsonElement baseCode)
             || baseCode.ValueKind != JsonValueKind.String
-            || !string.Equals(baseCode.GetString(), sourceIso, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(baseCode.GetString(), sourceIso, StringComparison.Ordinal)
             || !root.TryGetProperty("quote", out JsonElement quoteCode)
             || quoteCode.ValueKind != JsonValueKind.String
-            || !string.Equals(quoteCode.GetString(), destinationIso, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(quoteCode.GetString(), destinationIso, StringComparison.Ordinal)
             || !root.TryGetProperty("rate", out JsonElement rate)
             || rate.ValueKind != JsonValueKind.Number
              )
@@ -137,27 +165,27 @@ public static class ExchangeRates
 
     public static ExactExchangeRate LoadExactStub(string fromIso, string toIso, string root)
     {
+        if (!IsIso(fromIso) || !IsIso(toIso))
+            throw new InvalidDataException("Codigo ISO invalido.");
+        if (fromIso == toIso)
+            return ExactExchangeRate.Parse("1");
+
         string path = Path.Combine(root, "rates_stub.json");
         if (!File.Exists(path))
             throw new InvalidDataException("No existe una tasa disponible: " + fromIso + "_" + toIso);
 
-        // Read at most 16 Ki UTF-16 chars: a corrupt or hostile fixture must
-        // never be able to make the process allocate an unbounded JSON buffer.
-        const int maxStubChars = 16 * 1024;
-        using StreamReader reader = new(path, new System.Text.UTF8Encoding(false, true));
-        char[] buffer = new char[maxStubChars + 1];
-        int length = reader.ReadBlock(buffer, 0, buffer.Length);
-        if (length > maxStubChars)
-            throw new InvalidDataException("Archivo de tasas excesivamente grande.");
-        using JsonDocument document = JsonDocument.Parse(new string(buffer, 0, length));
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException("Formato de tasas incorrecto.");
-        // JsonElement.TryGetProperty returns the LAST matching key. Reject
-        // duplicate keys explicitly to match the strict native implementations.
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonProperty property in document.RootElement.EnumerateObject())
-            if (!names.Add(property.Name))
-                throw new InvalidDataException("Tasa duplicada: " + property.Name);
+        // Bound raw bytes before parsing, including files with a multibyte
+        // encoding. Do not silently strip a BOM or decode alternate encodings.
+        using FileStream stream = File.OpenRead(path);
+        byte[] buffer = new byte[MaxProviderBytes + 1];
+        int length = 0;
+        while (length < buffer.Length)
+        {
+            int read = stream.Read(buffer, length, buffer.Length - length);
+            if (read == 0) break;
+            length += read;
+        }
+        using JsonDocument document = ParseFlatRates(buffer.AsMemory(0, length));
         if (!document.RootElement.TryGetProperty(fromIso + "_" + toIso, out JsonElement rate)
             || rate.ValueKind != JsonValueKind.Number)
             throw new InvalidDataException("Tasa ausente o invalida: " + fromIso + "_" + toIso);
