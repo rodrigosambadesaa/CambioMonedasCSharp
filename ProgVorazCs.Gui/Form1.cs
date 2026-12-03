@@ -7,6 +7,12 @@ namespace ProgVorazCs.Gui;
 public partial class Form1 : Form
 {
     private readonly CurrencyRepository repo;
+    private readonly PortableServices services;
+    private readonly string root;
+    private TextBox txtFxSource = null!;
+    private TextBox txtFxAmount = null!;
+    private CheckBox chkFxStock = null!;
+    private Button btnFx = null!;
 
     private ComboBox cmbCurrency = null!;
     private ComboBox cmbDenomination = null!;
@@ -18,6 +24,9 @@ public partial class Form1 : Form
     private TextBox txtPayment = null!;
     private TextBox txtReceived = null!;
     private TextBox txtReturned = null!;
+    private TextBox txtBatch = null!;
+    private Button btnBatchAdd = null!;
+    private Button btnBatchRemove = null!;
     private CheckBox chkRegister = null!;
     private RadioButton rbLimited = null!;
     private RadioButton rbUnlimited = null!;
@@ -41,7 +50,9 @@ public partial class Form1 : Form
             dataRoot = Environment.CurrentDirectory;
         }
 
-        repo = new CurrencyRepository(dataRoot);
+        root = dataRoot;
+        services = new PortableServices(root);
+        repo = services.Repository;
         BuildUi();
         ReloadCurrencies();
     }
@@ -49,7 +60,8 @@ public partial class Form1 : Form
     private void BuildUi()
     {
         Text = "ProgVoraz C# - Interfaz Grafica";
-        ClientSize = new Size(1160, 700);
+        ClientSize = new Size(1160, 800);
+        AutoScroll = true;
 
         Label lblCurrency = new() { Left = 20, Top = 20, Width = 80, Text = "Moneda:" };
         cmbCurrency = new ComboBox { Left = 100, Top = 16, Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -86,11 +98,29 @@ public partial class Form1 : Form
         Button btnSpecific = new() { Left = 800, Top = 500, Width = 165, Text = "Aplicar intercambio" };
         Button btnSummary = new() { Left = 975, Top = 500, Width = 165, Text = "Resumen stock" };
 
+        Label lblBatch = new() { Left = 800, Top = 540, Width = 340, Text = "Lote: una cantidad por denominacion" };
+        txtBatch = new TextBox { Left = 800, Top = 568, Width = 340 };
+        btnBatchAdd = new Button { Left = 800, Top = 605, Width = 165, Text = "Anadir lote" };
+        btnBatchRemove = new Button { Left = 975, Top = 605, Width = 165, Text = "Quitar lote" };
+
+        Label lblFx = new() { Left = 20, Top = 695, Width = 340, Text = "Conversion (destino: moneda cargada)" };
+        txtFxSource = new TextBox { Left = 20, Top = 722, Width = 130, PlaceholderText = "Moneda origen" };
+        txtFxAmount = new TextBox { Left = 160, Top = 722, Width = 180, PlaceholderText = "Centimos" };
+        chkFxStock = new CheckBox { Left = 350, Top = 722, Width = 170, Text = "Usar stock destino" };
+        btnFx = new Button { Left = 530, Top = 720, Width = 130, Text = "Convertir" };
+
+        Button btnHistory = new() { Left = 800, Top = 650, Width = 165, Text = "Historial" };
+        Button btnSnapshot = new() { Left = 975, Top = 650, Width = 165, Text = "Snapshot" };
+        Button btnRestore = new() { Left = 800, Top = 685, Width = 165, Text = "Restaurar" };
+        Button btnReport = new() { Left = 975, Top = 685, Width = 165, Text = "Informe" };
+        Button btnJson = new() { Left = 800, Top = 720, Width = 165, Text = "Exportar JSON" };
+
         Controls.AddRange([
             lblCurrency, cmbCurrency, btnLoad, btnReload, rbLimited, rbUnlimited,
             lstStock, lblAdmin, cmbDenomination, txtDelta, btnAdd, btnRemove,
             lblReturn, txtAmount, btnCalculate, lblRange, txtRange, chkRegister, lblPayment, txtPayment, lstResult,
-            lblSpecific, lblReceived, txtReceived, lblReturned, txtReturned, btnSpecific, btnSummary
+            lblSpecific, lblReceived, txtReceived, lblReturned, txtReturned, btnSpecific, btnSummary, lblBatch, txtBatch, btnBatchAdd, btnBatchRemove,
+            lblFx, txtFxSource, txtFxAmount, chkFxStock, btnFx, btnHistory, btnSnapshot, btnRestore, btnReport, btnJson
         ]);
 
         btnLoad.Click += (_, _) => LoadSelectedCurrency();
@@ -100,6 +130,14 @@ public partial class Form1 : Form
         btnCalculate.Click += (_, _) => CalculateChange();
         btnSpecific.Click += (_, _) => ApplySpecific();
         btnSummary.Click += (_, _) => ShowSummary();
+        btnBatchAdd.Click += (_, _) => ApplyBatch(add: true);
+        btnBatchRemove.Click += (_, _) => ApplyBatch(add: false);
+        btnFx.Click += async (_, _) => await ConvertCurrencyAsync();
+        btnHistory.Click += (_, _) => RunGlobal("history");
+        btnSnapshot.Click += (_, _) => RunGlobal("snapshot");
+        btnRestore.Click += (_, _) => RunGlobal("restore");
+        btnReport.Click += (_, _) => RunGlobal("report");
+        btnJson.Click += (_, _) => RunGlobal("json");
         chkRegister.CheckedChanged += (_, _) => txtPayment.Enabled = chkRegister.Checked;
         rbLimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
         rbUnlimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
@@ -147,6 +185,10 @@ public partial class Form1 : Form
     {
         lstStock.Items.Clear();
         cmbDenomination.Items.Clear();
+        bool canEdit = current is not null && IsLimitedMode;
+        txtBatch.Enabled = canEdit;
+        btnBatchAdd.Enabled = canEdit;
+        btnBatchRemove.Enabled = canEdit;
 
         if (current is null)
         {
@@ -458,6 +500,182 @@ public partial class Form1 : Form
         current.Stock = persisted;
         RefreshStockView();
         lstResult.Items.Add("Intercambio aplicado y stock actualizado.");
+    }
+
+    private void ApplyBatch(bool add)
+    {
+        if (current is null || !IsLimitedMode)
+            return;
+
+        CurrencyData? latest = repo.LoadCurrency(currentKey);
+        if (latest is null || !JsonIo.IsValidCurrency(latest))
+        {
+            MessageBox.Show("Inventario no disponible.", "Lote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!latest.Denominations.SequenceEqual(current.Denominations))
+        {
+            current = latest;
+            RefreshStockView();
+            MessageBox.Show("Denominaciones modificadas. Revisa las cantidades introducidas.",
+                "Lote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        BigInteger[]? deltas = ParseCounts(txtBatch.Text, latest.Denominations.Count);
+        if (deltas is null)
+        {
+            MessageBox.Show("Introduce una cantidad valida por denominacion.",
+                "Lote", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        BigInteger total = TotalValue(latest, deltas);
+        lstResult.Items.Clear();
+        lstResult.Items.Add((add ? "Entrada por lote: " : "Retirada por lote: ") + total + " c");
+        for (int index = 0; index < deltas.Length; ++index)
+        {
+            if (!deltas[index].IsZero)
+                lstResult.Items.Add($"{latest.Denominations[index]} c: {(add ? "+" : "-")}{deltas[index]}");
+        }
+
+        if (total.IsZero)
+        {
+            lstResult.Items.Add("Lote vacio: stock sin cambios.");
+            return;
+        }
+
+        if (MessageBox.Show("Confirmar todas las cantidades del lote?", "Ajuste por lote",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            lstResult.Items.Add("Operacion cancelada: stock sin cambios.");
+            return;
+        }
+
+        List<BigInteger>? denominations = repo.LoadDenominations(currentKey);
+        if (denominations is null || !denominations.SequenceEqual(latest.Denominations) ||
+            !repo.TryAdjustStockBatch(currentKey, deltas, add, out List<BigInteger> persisted))
+        {
+            lstResult.Items.Add("Lote rechazado: no se ha aplicado ninguna cantidad.");
+            MessageBox.Show("Inventario insuficiente o modificado.",
+                "Lote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        current = latest;
+        current.Stock = persisted;
+        RefreshStockView();
+        lstResult.Items.Add("Lote aplicado en una sola transaccion.");
+        txtBatch.Clear();
+    }
+
+    // Capture inputs before awaiting the reference-rate provider. A changed
+    // currency selection invalidates the preview, not the underlying ledger.
+    private async Task ConvertCurrencyAsync()
+    {
+        if (current is null)
+            return;
+        string target = currentKey;
+        string source = txtFxSource.Text.Trim();
+        bool limited = chkFxStock.Checked;
+        if (!BigIntArithmetic.TryParseNonnegative(txtFxAmount.Text.Trim(), out BigInteger amount))
+        {
+            MessageBox.Show("Importe invalido.", "Conversion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        btnFx.Enabled = false;
+        try
+        {
+            ExactExchangeRate rate = await ExchangeRates.GetExactRateAsync(source, target, root);
+            if (IsDisposed || currentKey != target)
+                return;
+            CurrencyData? latest = repo.LoadCurrency(target);
+            if (latest is null || !JsonIo.IsValidCurrency(latest))
+                throw new InvalidDataException("Inventario destino invalido.");
+
+            BigInteger converted = rate.ConvertCents(amount);
+            EnhancedChangeEngine.Answer? answer = EnhancedChangeEngine.Compute(converted,
+                latest.Denominations, limited ? latest.Stock : null);
+            lstResult.Items.Clear();
+            lstResult.Items.Add($"Origen: {source} {amount} c");
+            lstResult.Items.Add($"Destino: {target} {converted} c");
+            lstResult.Items.Add("Tasa exacta: " + rate.Text);
+            if (answer is null)
+                lstResult.Items.Add("Sin descomposicion exacta en moneda destino.");
+            else
+                for (int index = 0; index < answer.Counts.Length; ++index)
+                    if (!answer.Counts[index].IsZero)
+                        lstResult.Items.Add($"{latest.Denominations[index]} c -> {answer.Counts[index]}");
+            lstResult.Items.Add("Conversion informativa: stock sin cambios.");
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or
+            InvalidOperationException or UnauthorizedAccessException or
+            System.Net.Http.HttpRequestException or OperationCanceledException or FormatException)
+        {
+            if (!IsDisposed)
+                MessageBox.Show(ex.Message, "Conversion", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (!IsDisposed)
+                btnFx.Enabled = true;
+        }
+    }
+
+    // Use the protected core services for all file operations. Paths are fixed
+    // inside the data root, and restoration requires explicit confirmation.
+    private void RunGlobal(string operation)
+    {
+        try
+        {
+            string snapshot = Path.Combine(root, "stock_snapshot.txt");
+            string message;
+            switch (operation)
+            {
+                case "history":
+                    lstResult.Items.Clear();
+                    foreach (string line in services.History(100))
+                        lstResult.Items.Add(line);
+                    if (lstResult.Items.Count == 0)
+                        lstResult.Items.Add("No hay transacciones registradas.");
+                    return;
+                case "snapshot":
+                    services.Snapshot(snapshot);
+                    message = "Snapshot creado: " + snapshot;
+                    break;
+                case "restore":
+                    if (MessageBox.Show("Restaurar el inventario desde el snapshot?",
+                        "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                        return;
+                    services.Restore(snapshot);
+                    LoadSelectedCurrency();
+                    message = "Stock restaurado.";
+                    break;
+                case "report":
+                    string report = Path.Combine(root, "reporte_global.txt");
+                    services.ExportReport(report);
+                    message = "Informe generado: " + report;
+                    break;
+                case "json":
+                    string json = Path.Combine(root, "stock_out.json");
+                    services.ExportJson(json);
+                    message = "JSON generado: " + json;
+                    break;
+                default:
+                    return;
+            }
+            lstResult.Items.Clear();
+            lstResult.Items.Add(message);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or
+            InvalidOperationException or UnauthorizedAccessException or FormatException)
+        {
+            MessageBox.Show(ex.Message, "Operacion rechazada",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private static string? FindDataRoot()
