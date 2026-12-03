@@ -25,6 +25,13 @@ public static class CsvIo
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(values);
+        // Validate the entire record before emitting any bytes. A null
+        // field late in the row must not leave a partial CSV record.
+        foreach (string value in values)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+        }
+
         for (int i = 0; i < values.Length; i++)
         {
             if (i != 0)
