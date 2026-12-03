@@ -16,6 +16,8 @@ public partial class Form1 : Form
     private TextBox txtAmount = null!;
     private TextBox txtRange = null!;
     private TextBox txtPayment = null!;
+    private TextBox txtReceived = null!;
+    private TextBox txtReturned = null!;
     private CheckBox chkRegister = null!;
     private RadioButton rbLimited = null!;
     private RadioButton rbUnlimited = null!;
@@ -47,7 +49,7 @@ public partial class Form1 : Form
     private void BuildUi()
     {
         Text = "ProgVoraz C# - Interfaz Grafica";
-        ClientSize = new Size(800, 700);
+        ClientSize = new Size(1160, 700);
 
         Label lblCurrency = new() { Left = 20, Top = 20, Width = 80, Text = "Moneda:" };
         cmbCurrency = new ComboBox { Left = 100, Top = 16, Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -76,10 +78,19 @@ public partial class Form1 : Form
         txtPayment = new TextBox { Left = 270, Top = 477, Width = 150, Enabled = false };
         lstResult = new ListBox { Left = 20, Top = 515, Width = 760, Height = 165, HorizontalScrollbar = true };
 
+        Label lblSpecific = new() { Left = 800, Top = 20, Width = 340, Text = "Cambio especifico" };
+        Label lblReceived = new() { Left = 800, Top = 50, Width = 340, Text = "Recibidas: una cantidad por denominacion" };
+        txtReceived = new TextBox { Left = 800, Top = 78, Width = 340, Height = 180, Multiline = true, ScrollBars = ScrollBars.Vertical };
+        Label lblReturned = new() { Left = 800, Top = 278, Width = 340, Text = "Devueltas: mismo orden que el inventario" };
+        txtReturned = new TextBox { Left = 800, Top = 305, Width = 340, Height = 180, Multiline = true, ScrollBars = ScrollBars.Vertical };
+        Button btnSpecific = new() { Left = 800, Top = 500, Width = 165, Text = "Aplicar intercambio" };
+        Button btnSummary = new() { Left = 975, Top = 500, Width = 165, Text = "Resumen stock" };
+
         Controls.AddRange([
             lblCurrency, cmbCurrency, btnLoad, btnReload, rbLimited, rbUnlimited,
             lstStock, lblAdmin, cmbDenomination, txtDelta, btnAdd, btnRemove,
-            lblReturn, txtAmount, btnCalculate, lblRange, txtRange, chkRegister, lblPayment, txtPayment, lstResult
+            lblReturn, txtAmount, btnCalculate, lblRange, txtRange, chkRegister, lblPayment, txtPayment, lstResult,
+            lblSpecific, lblReceived, txtReceived, lblReturned, txtReturned, btnSpecific, btnSummary
         ]);
 
         btnLoad.Click += (_, _) => LoadSelectedCurrency();
@@ -87,6 +98,8 @@ public partial class Form1 : Form
         btnAdd.Click += (_, _) => ApplyStockChange(add: true);
         btnRemove.Click += (_, _) => ApplyStockChange(add: false);
         btnCalculate.Click += (_, _) => CalculateChange();
+        btnSpecific.Click += (_, _) => ApplySpecific();
+        btnSummary.Click += (_, _) => ShowSummary();
         chkRegister.CheckedChanged += (_, _) => txtPayment.Enabled = chkRegister.Checked;
         rbLimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
         rbUnlimited.CheckedChanged += (_, _) => { lstResult.Items.Clear(); RefreshStockView(); };
@@ -327,6 +340,124 @@ public partial class Form1 : Form
         txtAmount.Clear();
         txtPayment.Clear();
         RefreshStockView();
+    }
+
+    private static BigInteger[]? ParseCounts(string text, int expected)
+    {
+        string[] fields = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length != expected)
+            return null;
+
+        BigInteger[] result = new BigInteger[expected];
+        for (int i = 0; i < fields.Length; i++)
+        {
+            if (!BigIntArithmetic.TryParseNonnegative(fields[i], out result[i]))
+                return null;
+        }
+        return result;
+    }
+
+    private static BigInteger TotalValue(CurrencyData currency, IReadOnlyList<BigInteger> counts)
+    {
+        BigInteger total = BigInteger.Zero;
+        for (int i = 0; i < counts.Count; ++i)
+            total += currency.Denominations[i] * counts[i];
+        return total;
+    }
+
+    private void ShowSummary()
+    {
+        if (current is null)
+            return;
+        CurrencyData? latest = repo.LoadCurrency(currentKey);
+        if (!JsonIo.IsValidCurrency(latest) || latest is null)
+        {
+            MessageBox.Show("Inventario no disponible.", "Resumen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        current = latest;
+        RefreshStockView();
+        lstResult.Items.Clear();
+        BigInteger pieces = latest.Stock.Aggregate(BigInteger.Zero, (sum, n) => sum + n);
+        lstResult.Items.Add("Moneda: " + currentKey);
+        lstResult.Items.Add("Denominaciones: " + latest.Denominations.Count);
+        lstResult.Items.Add("Total piezas: " + pieces);
+        lstResult.Items.Add("Valor total en centimos: " + TotalValue(latest, latest.Stock));
+    }
+
+    private void ApplySpecific()
+    {
+        if (current is null)
+            return;
+
+        CurrencyData? latest = repo.LoadCurrency(currentKey);
+        if (latest is null || !JsonIo.IsValidCurrency(latest))
+        {
+            MessageBox.Show("Inventario no disponible.", "Cambio especifico", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (!latest.Denominations.SequenceEqual(current.Denominations))
+        {
+            current = latest;
+            RefreshStockView();
+            MessageBox.Show("Denominaciones modificadas. Revisa las cantidades introducidas.",
+                "Cambio especifico", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        int count = latest.Denominations.Count;
+        BigInteger[]? received = ParseCounts(txtReceived.Text, count);
+        BigInteger[]? returned = ParseCounts(txtReturned.Text, count);
+        if (received is null || returned is null)
+        {
+            MessageBox.Show("Introduce una cantidad por denominacion en cada cuadro.",
+                "Cambio especifico", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        BigInteger incoming = TotalValue(latest, received);
+        BigInteger outgoing = TotalValue(latest, returned);
+        if (incoming != outgoing)
+        {
+            MessageBox.Show("Los valores monetarios deben ser iguales.",
+                "Cambio especifico", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        lstResult.Items.Clear();
+        lstResult.Items.Add($"Valor del intercambio: {incoming} c");
+        for (int i = 0; i < count; ++i)
+        {
+            if (!received[i].IsZero || !returned[i].IsZero)
+                lstResult.Items.Add($"{latest.Denominations[i]} c: +{received[i]} / -{returned[i]}");
+        }
+
+        if (!IsLimitedMode)
+        {
+            lstResult.Items.Add("Intercambio validado sin modificar stock.");
+            return;
+        }
+
+        if (MessageBox.Show("Confirmar intercambio de las piezas mostradas?", "Cambio especifico",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            lstResult.Items.Add("Operacion cancelada: stock sin cambios.");
+            return;
+        }
+
+        if (!repo.TryExchangeStock(currentKey, received, returned, out List<BigInteger> persisted))
+        {
+            lstResult.Items.Add("Intercambio rechazado: inventario insuficiente o modificado.");
+            MessageBox.Show("No se ha modificado el inventario.", "Cambio especifico",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        current = latest;
+        current.Stock = persisted;
+        RefreshStockView();
+        lstResult.Items.Add("Intercambio aplicado y stock actualizado.");
     }
 
     private static string? FindDataRoot()
