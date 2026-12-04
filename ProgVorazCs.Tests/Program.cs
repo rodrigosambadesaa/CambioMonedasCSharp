@@ -660,6 +660,33 @@ BigInteger carryProduct = BigIntArithmetic.Multiply(carryOperand, carryOperand);
 Check(carryProduct.ToString() == "9999999999999999999800000000000000000001", "BigInt carry chain");
 var divisionContract = BigIntArithmetic.Divide(carryProduct, carryOperand);
 Check(divisionContract.Quotient == carryOperand && divisionContract.Remainder.IsZero, "BigInt divmod");
+
+// Shared native-word division boundary oracle. The .NET implementation
+// already uses arbitrary-precision BigInteger; no custom narrowing is needed.
+BigInteger wordDividend = BigInteger.Parse(new string('9', 10000),
+    System.Globalization.CultureInfo.InvariantCulture);
+var wordDivision = BigIntArithmetic.Divide(wordDividend, 9);
+Check(wordDivision.Quotient.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        == new string('1', 10000) && wordDivision.Remainder.IsZero,
+    "10000-digit division by nine");
+
+BigInteger wordExpected = BigInteger.Parse("123456789012345678901234567890",
+    System.Globalization.CultureInfo.InvariantCulture);
+foreach (BigInteger wordDivisor in new BigInteger[] { 1, uint.MaxValue, (BigInteger)uint.MaxValue + 1 })
+{
+    BigInteger wordRemainder = wordDivisor - 1;
+    BigInteger constructedDividend = BigIntArithmetic.Add(
+        BigIntArithmetic.Multiply(wordExpected, wordDivisor), wordRemainder);
+    var actualWordDivision = BigIntArithmetic.Divide(constructedDividend, wordDivisor);
+    Check(actualWordDivision.Quotient == wordExpected &&
+          actualWordDivision.Remainder == wordRemainder,
+        "word boundary quotient and remainder");
+    var smallerWordDivision = BigIntArithmetic.Divide(wordRemainder, wordDivisor);
+    Check(smallerWordDivision.Quotient.IsZero &&
+          smallerWordDivision.Remainder == wordRemainder,
+        "dividend below divisor");
+}
+
 Check(BigIntArithmetic.Add(carryOperand, 1) == BigInteger.Pow(10, 20), "BigInt addition");
 Check(BigIntArithmetic.Subtract(carryOperand, carryOperand).IsZero, "BigInt subtraction");
 BigInteger enormousDenomination = BigInteger.Pow(10, 1000);
