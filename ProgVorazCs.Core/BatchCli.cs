@@ -1,11 +1,34 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 
 namespace ProgVorazCs.Core;
 
 /// <summary>Batch CSV processing, corresponding to batch_cli.c in the C reference.</summary>
 public sealed partial class PortableServices
 {
+    // TextReader.ReadLine accepts bare CR as a line separator, unlike the
+    // native implementations. Only LF ends a record; strip exactly one CR
+    // at its end, then let ParseBatchFields reject interior controls.
+    // Preserve the last unterminated record and arbitrary-precision amounts.
+    private static string? ReadBatchRecord(TextReader input)
+    {
+        var record = new StringBuilder();
+        int character;
+        while ((character = input.Read()) != -1 && character != '\n')
+        {
+            record.Append((char)character);
+        }
+
+        if (character == -1 && record.Length == 0)
+            return null;
+
+        if (record.Length > 0 && record[record.Length - 1] == '\r')
+            --record.Length;
+
+        return record.ToString();
+    }
+
     // Match the native input contract: unquoted, at most four fields.
     // Preserve trailing empty fields and reject controls rather than silently
     // normalizing invalid monetary quantities.
@@ -84,7 +107,7 @@ public sealed partial class PortableServices
         CsvIo.WriteHeader(output, english);
         long lineNumber = 0;
         string? line;
-        while ((line = input.ReadLine()) != null)
+        while ((line = ReadBatchRecord(input)) != null)
         {
             ++lineNumber;
             string[]? fields = ParseBatchFields(line);

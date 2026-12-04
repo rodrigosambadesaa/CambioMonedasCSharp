@@ -66,6 +66,15 @@ def main():
         assert invalid.returncode == 0, invalid.stderr
         malformed = list(csv.reader(io.StringIO(invalid.stdout)))
         assert [row[3] for row in malformed[1:]] == ["ERROR", "ERROR", "ERROR", "OK total=2"], malformed
+        # A bare CR inside a record must never become a second operation.
+        # Send raw bytes so Python's platform newline conversion cannot
+        # change the exact wire input under test.
+        framing = subprocess.run(command,
+                                 input=b"a,euro,6,2\ra,euro,6,2\na,euro,6,2\r\na,euro,6,2",
+                                 cwd=root, capture_output=True, timeout=30)
+        assert framing.returncode == 0, framing.stderr
+        framed_rows = list(csv.reader(io.StringIO(framing.stdout.decode("utf-8"))))
+        assert [row[3] for row in framed_rows[1:]] == ["ERROR", "OK total=2", "OK total=2"], framed_rows
         (root / "monedas.txt").write_text("euro\n1\n", encoding="utf-8")
         (root / "stock.txt").write_text("euro\n1\n", encoding="utf-8")
         huge = "9" * 300
