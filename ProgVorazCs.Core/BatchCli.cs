@@ -208,44 +208,71 @@ public sealed partial class PortableServices
         ArgumentNullException.ThrowIfNull(standardOutput);
         ValidateBatchDestinations(input, output, log, dataRoot);
 
-        // Stage both CSV output and append-only diagnostics beside
-        // their destinations. This prevents hardlink aliases from
-        // modifying the original input or the live inventory.
-        string? staged = output is null ? null :
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!,
-                ".progvoraz-batch-" + Guid.NewGuid().ToString("N"));
-        string? stagedLog = log is null ? null :
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(log))!,
-                ".progvoraz-log-" + Guid.NewGuid().ToString("N"));
+        // Resolve paths once; later publication must not depend on changes
+        // to the current working directory made by another caller.
+        input = input is null ? null : Path.GetFullPath(input);
+        output = output is null ? null : Path.GetFullPath(output);
+        log = log is null ? null : Path.GetFullPath(log);
+
+        string? staged = null, stagedLog = null;
         try
         {
-            if (stagedLog is not null && File.Exists(log))
-                File.Copy(log!, stagedLog);
-            using StreamReader? reader = input is null ? null : new StreamReader(input);
-            using (StreamWriter? writer = staged is null ? null : new StreamWriter(staged))
-            using (StreamWriter? logger = stagedLog is null ? null :
-                       new StreamWriter(stagedLog, append: true))
+            using (StreamReader? reader = input is null ? null : new StreamReader(input))
+            using (StreamWriter? writer = output is null ? null :
+                       OpenBatchStage(output, ".progvoraz-batch-", out staged))
+            using (StreamWriter? logger = log is null ? null :
+                       OpenBatchStage(log, ".progvoraz-log-", out stagedLog, appendExisting: true))
             {
                 RunBatch(reader ?? standardInput,
                     writer ?? standardOutput, english, logger);
                 writer?.Flush();
                 logger?.Flush();
             }
-            // Publish diagnostics first. A failed log publication must not
-            // replace a previously successful CSV. Two independent paths
-            // cannot be committed together by a single filesystem rename.
+
+            // Close all input/output handles before publication (Windows).
+            // Two independent paths cannot be committed together by one rename.
             ValidateBatchDestinations(input, output, log, dataRoot);
             if (stagedLog is not null)
-                File.Move(stagedLog, Path.GetFullPath(log!), overwrite: true);
+                File.Move(stagedLog, log!, overwrite: true);
             if (staged is not null)
-                File.Move(staged, Path.GetFullPath(output!), overwrite: true);
+                File.Move(staged, output!, overwrite: true);
         }
         finally
         {
+            // Only delete files whose exclusive creation succeeded.
             if (staged is not null && File.Exists(staged))
                 File.Delete(staged);
             if (stagedLog is not null && File.Exists(stagedLog))
                 File.Delete(stagedLog);
+        }
+    }
+
+    private static StreamWriter OpenBatchStage(string destination, string prefix,
+        out string? ownedPath, bool appendExisting = false)
+    {
+        ownedPath = null;
+        string candidate = Path.Combine(Path.GetDirectoryName(destination)!,
+            prefix + Guid.NewGuid().ToString("N"));
+
+        // CreateNew never follows or truncates a preexisting temporary name.
+        // Transfer cleanup responsibility only after this call succeeds.
+        var stream = new FileStream(candidate, FileMode.CreateNew,
+            FileAccess.Write, FileShare.None);
+        ownedPath = candidate;
+        try
+        {
+            if (appendExisting && File.Exists(destination))
+            {
+                using var previous = new FileStream(destination, FileMode.Open,
+                    FileAccess.Read, FileShare.Read);
+                previous.CopyTo(stream);
+            }
+            return new StreamWriter(stream);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
         }
     }
 

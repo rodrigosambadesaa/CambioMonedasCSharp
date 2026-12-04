@@ -75,6 +75,17 @@ def main():
         assert framing.returncode == 0, framing.stderr
         framed_rows = list(csv.reader(io.StringIO(framing.stdout.decode("utf-8"))))
         assert [row[3] for row in framed_rows[1:]] == ["ERROR", "OK total=2", "OK total=2"], framed_rows
+        # Ctrl-Z is an invalid byte, never an implicit end of file.
+        raw = b"a,euro,6,2\x1a\na,euro,6,2\r\r\na,euro,6,2\r\n"
+        raw_file = root / "raw.csv"
+        raw_file.write_bytes(raw)
+        for args, payload in ((command, raw),
+                              (command[:-1] + ["--input", str(raw_file)], None)):
+            framed = subprocess.run(args, input=payload, cwd=root,
+                                    capture_output=True, timeout=30)
+            assert framed.returncode == 0, framed.stderr
+            records = list(csv.reader(io.StringIO(framed.stdout.decode("utf-8"))))
+            assert [row[3] for row in records[1:]] == ["ERROR", "ERROR", "OK total=2"], records
         (root / "monedas.txt").write_text("euro\n1\n", encoding="utf-8")
         (root / "stock.txt").write_text("euro\n1\n", encoding="utf-8")
         huge = "9" * 300
