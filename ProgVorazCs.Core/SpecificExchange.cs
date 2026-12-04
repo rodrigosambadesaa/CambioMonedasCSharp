@@ -26,12 +26,8 @@ public static class SpecificExchange
             received.Any(x => x < 0) || returned.Any(x => x < 0))
             throw new ArgumentException("Las cantidades deben ser no negativas y coincidir con las denominaciones.");
 
-        BigInteger incoming = BigInteger.Zero, outgoing = BigInteger.Zero;
-        for (int i = 0; i < count; i++)
-        {
-            incoming += data.Denominations[i] * received[i];
-            outgoing += data.Denominations[i] * returned[i];
-        }
+        BigInteger incoming = BigIntArithmetic.MonetaryValue(data.Denominations, received);
+        BigInteger outgoing = BigIntArithmetic.MonetaryValue(data.Denominations, returned);
         if (incoming != outgoing)
             return null;
 
