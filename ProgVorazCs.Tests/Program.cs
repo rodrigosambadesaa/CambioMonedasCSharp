@@ -689,6 +689,30 @@ foreach (BigInteger wordDivisor in new BigInteger[] { 1, uint.MaxValue, (BigInte
 
 Check(BigIntArithmetic.Add(carryOperand, 1) == BigInteger.Pow(10, 20), "BigInt addition");
 Check(BigIntArithmetic.Subtract(carryOperand, carryOperand).IsZero, "BigInt subtraction");
+// Match the general decimal division regression shared by C and C++.
+BigInteger generalDivisor = BigInteger.Parse(new string('9', 128),
+    System.Globalization.CultureInfo.InvariantCulture);
+string generalQuotientText = string.Concat(Enumerable.Range(0, 300)
+    .Select(i => (char)('1' + i % 9)));
+BigInteger generalExpected = BigInteger.Parse(generalQuotientText,
+    System.Globalization.CultureInfo.InvariantCulture);
+BigInteger generalRemainder = BigIntArithmetic.Subtract(generalDivisor, 1);
+BigInteger generalDividend = BigIntArithmetic.Add(
+    BigIntArithmetic.Multiply(generalDivisor, generalExpected), generalRemainder);
+var generalDivision = BigIntArithmetic.Divide(generalDividend, generalDivisor);
+Check(generalDivision.Quotient == generalExpected &&
+      generalDivision.Remainder == generalRemainder,
+    "general division exact quotient and maximal remainder");
+var generalBelow = BigIntArithmetic.Divide(generalRemainder, generalDivisor);
+Check(generalBelow.Quotient.IsZero && generalBelow.Remainder == generalRemainder,
+    "general dividend below divisor");
+var generalEqual = BigIntArithmetic.Divide(generalDivisor, generalDivisor);
+Check(generalEqual.Quotient.IsOne && generalEqual.Remainder.IsZero,
+    "general equal operands");
+Check(generalDivision.Quotient * generalDivisor + generalDivision.Remainder
+      == generalDividend && generalDivision.Remainder < generalDivisor,
+    "general division reconstruction invariant");
+
 BigInteger enormousDenomination = BigInteger.Pow(10, 1000);
 Check(BigIntArithmetic.MonetaryValue([enormousDenomination, 1],
     [enormousDenomination, 7]) == BigInteger.Pow(10, 2000) + 7,
