@@ -195,4 +195,112 @@ public sealed partial class PortableServices
 
         output.Flush();
     }
+
+    /// <summary>
+    /// Execute a file-backed batch without publishing incomplete output.
+    /// The caller retains ownership of standard input and output.
+    /// </summary>
+    public void RunBatchFiles(string? input, string? output, string? log,
+        string dataRoot, TextReader standardInput, TextWriter standardOutput,
+        bool english = false)
+    {
+        ArgumentNullException.ThrowIfNull(standardInput);
+        ArgumentNullException.ThrowIfNull(standardOutput);
+        ValidateBatchDestinations(input, output, log, dataRoot);
+
+        // Stage both CSV output and append-only diagnostics beside
+        // their destinations. This prevents hardlink aliases from
+        // modifying the original input or the live inventory.
+        string? staged = output is null ? null :
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!,
+                ".progvoraz-batch-" + Guid.NewGuid().ToString("N"));
+        string? stagedLog = log is null ? null :
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(log))!,
+                ".progvoraz-log-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            if (stagedLog is not null && File.Exists(log))
+                File.Copy(log!, stagedLog);
+            using StreamReader? reader = input is null ? null : new StreamReader(input);
+            using (StreamWriter? writer = staged is null ? null : new StreamWriter(staged))
+            using (StreamWriter? logger = stagedLog is null ? null :
+                       new StreamWriter(stagedLog, append: true))
+            {
+                RunBatch(reader ?? standardInput,
+                    writer ?? standardOutput, english, logger);
+                writer?.Flush();
+                logger?.Flush();
+            }
+            // Publish diagnostics first. A failed log publication must not
+            // replace a previously successful CSV. Two independent paths
+            // cannot be committed together by a single filesystem rename.
+            ValidateBatchDestinations(input, output, log, dataRoot);
+            if (stagedLog is not null)
+                File.Move(stagedLog, Path.GetFullPath(log!), overwrite: true);
+            if (staged is not null)
+                File.Move(staged, Path.GetFullPath(output!), overwrite: true);
+        }
+        finally
+        {
+            if (staged is not null && File.Exists(staged))
+                File.Delete(staged);
+            if (stagedLog is not null && File.Exists(stagedLog))
+                File.Delete(stagedLog);
+        }
+    }
+
+    private static void ValidateBatchDestinations(string? input, string? output,
+        string? log, string dataRoot)
+    {
+        // Reject direct/relative/symlink aliases before opening any
+        // write-mode stream; never truncate a CSV we are still reading.
+        if (output is not null && (Directory.Exists(output) || IsOperationalDestination(output, dataRoot) ||
+                IsSymbolicLink(output)) ||
+            log is not null && (Directory.Exists(log) || IsOperationalDestination(log, dataRoot) ||
+                IsSymbolicLink(log)) ||
+            input is not null && output is not null &&
+            SameBatchFile(input, output) ||
+            input is not null && log is not null &&
+            SameBatchFile(input, log) ||
+            output is not null && log is not null &&
+            SameBatchFile(output, log))
+            throw new ArgumentException(
+                "Entrada, salida y registro CSV deben usar archivos diferentes.");
+
+    }
+
+    private static bool IsOperationalDestination(string path, string root)
+    {
+        foreach (string name in new[] {
+            "stock.txt", "monedas.txt", "historial.txt", "stock.txt.lock" })
+            if (SameBatchFile(path, Path.Combine(root, name))) return true;
+        return false;
+    }
+
+    // Refuse symlink output/log destinations even when the filesystem's
+    // link-target resolution is platform-dependent (notably macOS). Staged
+    // publication must never follow or silently replace such an alias.
+    private static bool IsSymbolicLink(string path)
+    {
+        var file = new FileInfo(Path.GetFullPath(path));
+        return file.LinkTarget is not null ||
+            (file.Exists && (file.Attributes & FileAttributes.ReparsePoint) != 0);
+    }
+
+    private static bool SameBatchFile(string input, string output)
+    {
+        string left = Path.GetFullPath(input), right = Path.GetFullPath(output);
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(left, right, comparison)) return true;
+        if (!File.Exists(left) || !File.Exists(right)) return false;
+        string resolvedLeft = File.ResolveLinkTarget(left, returnFinalTarget: true)?.FullName
+            ?? left;
+        string resolvedRight = File.ResolveLinkTarget(right, returnFinalTarget: true)?.FullName
+            ?? right;
+        return string.Equals(Path.GetFullPath(resolvedLeft),
+            Path.GetFullPath(resolvedRight), comparison);
+    }
+
+
 }
