@@ -83,6 +83,39 @@ public static class BigIntArithmetic
     }
 
     /// <summary>
+    /// Calculate the exact monetary value of a denomination/count vector.
+    /// Both lists must describe the same nonempty set of denominations,
+    /// each denomination must be positive, and counts must be nonnegative.
+    /// Uses arbitrary precision throughout; no conversion to machine integers.
+    /// </summary>
+    public static BigInteger MonetaryValue(IReadOnlyList<BigInteger> denominations,
+        IReadOnlyList<BigInteger> counts)
+    {
+        ArgumentNullException.ThrowIfNull(denominations);
+        ArgumentNullException.ThrowIfNull(counts);
+        if (denominations.Count == 0 || denominations.Count != counts.Count)
+        {
+            throw new ArgumentException("Denomination and count lengths differ or are empty.");
+        }
+
+        BigInteger total = BigInteger.Zero;
+        for (int i = 0; i < denominations.Count; i++)
+        {
+            BigInteger denomination = denominations[i];
+            BigInteger count = counts[i];
+            if (denomination.Sign <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(denominations),
+                    "Denominations must be positive.");
+            }
+            RequireNonnegative(count, nameof(counts));
+            total += denomination * count;
+        }
+
+        return total;
+    }
+
+    /// <summary>
     /// Scale a nonnegative monetary amount by an exact positive decimal rate.
     /// Round halfway cases upward using integer arithmetic only.
     /// </summary>
