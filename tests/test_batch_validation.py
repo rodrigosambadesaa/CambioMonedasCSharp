@@ -83,6 +83,18 @@ def main():
         assert large.returncode == 0, large.stderr
         row = list(csv.reader(io.StringIO(large.stdout)))[1]
         assert row[3] == "OK total=" + huge and row[4] == "1:" + huge + ";", row
+        # A log destination that is a directory must not publish the CSV.
+        previous = root / "previous.csv"
+        previous.write_bytes(b"existing export\n")
+        (root / "source.csv").write_text("a,euro,1\n", encoding="utf-8")
+        (root / "log-directory").mkdir()
+        failed = subprocess.run(command[:-1] + ["--input", "source.csv", "--output",
+                                "previous.csv", "--log", "log-directory"],
+                                cwd=root, capture_output=True, timeout=30)
+        assert failed.returncode != 0, failed.stdout
+        assert previous.read_bytes() == b"existing export\n"
+        assert not list(root.glob(".progvoraz-batch-*")), "CSV staging leaked"
+        assert not list(root.glob(".progvoraz-log-*")), "log staging leaked"
         print(f"PASS: {len(CASES)} CSV rows, exact/range/mode contracts, untouched inventory")
 
 if __name__ == "__main__":
