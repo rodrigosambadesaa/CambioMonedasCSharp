@@ -713,6 +713,23 @@ Check(generalDivision.Quotient * generalDivisor + generalDivision.Remainder
       == generalDividend && generalDivision.Remainder < generalDivisor,
     "general division reconstruction invariant");
 
+// Match the native external-oracle boundary matrix, including internal zeroes.
+foreach (int boundarySize in new[] { 20, 128, 512, 2048 })
+{
+    BigInteger boundaryDivisor = BigInteger.Pow(10, boundarySize) - 1;
+    BigInteger boundaryQuotient = BigInteger.Pow(10, boundarySize / 2 + 1) + 9;
+    foreach (BigInteger boundaryRemainder in new[] { BigInteger.Zero, BigInteger.One, boundaryDivisor - 1 })
+    {
+        BigInteger boundaryDividend = boundaryDivisor * boundaryQuotient + boundaryRemainder;
+        var actualBoundary = BigIntArithmetic.Divide(boundaryDividend, boundaryDivisor);
+        Check(actualBoundary.Quotient == boundaryQuotient &&
+              actualBoundary.Remainder == boundaryRemainder,
+            $"general division oracle, {boundarySize} divisor digits");
+        Check(actualBoundary.Quotient * boundaryDivisor + actualBoundary.Remainder == boundaryDividend
+              && actualBoundary.Remainder >= 0 && actualBoundary.Remainder < boundaryDivisor,
+            "general division oracle reconstruction");
+    }
+}
 BigInteger enormousDenomination = BigInteger.Pow(10, 1000);
 Check(BigIntArithmetic.MonetaryValue([enormousDenomination, 1],
     [enormousDenomination, 7]) == BigInteger.Pow(10, 2000) + 7,
