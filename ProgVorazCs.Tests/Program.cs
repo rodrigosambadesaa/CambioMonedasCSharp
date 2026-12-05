@@ -394,6 +394,34 @@ try
         "atomic batch removal");
     Check(batchBalance.SequenceEqual(resetExchange), "batch restores initial balance");
 
+    Check(CurrencyRepository.AreValidVectors([5, 3, 1], [4, 2, 0]), "valid loaded vectors");
+    Check(!CurrencyRepository.AreValidVectors(null, [4, 2, 0]), "missing denomination vector");
+    Check(!CurrencyRepository.AreValidVectors([5, 3, 1], null), "missing stock vector");
+    Check(!CurrencyRepository.AreValidVectors([5, 3, 1], [4, 2]), "mismatched vectors");
+    Check(!CurrencyRepository.AreValidVectors([5, 3, 1], [4, 2, -1]), "negative stock");
+    Check(!CurrencyRepository.AreValidVectors([], []), "empty vectors");
+    string denomFile = Path.Combine(temp, "monedas.txt");
+    string ledgerFile = Path.Combine(temp, "stock.txt");
+    string originalDenoms = File.ReadAllText(denomFile);
+    byte[] originalLedger = File.ReadAllBytes(ledgerFile);
+    foreach (int invalidLast in new[] { 0, 3, 9 })
+    {
+        File.WriteAllText(denomFile, $"euro\n5\n3\n{invalidLast}\ndolar\n10\n1\n");
+        Check(service.Repository.LoadCurrency("euro") is null, "invalid denomination order/value");
+        Check(!service.Repository.UpdateStock("euro", [4, 2, 0]), "replace invalid denominations");
+        Check(!service.Repository.TryConsumeStock("euro", [1, 0, 0], out _),
+            "consume invalid denominations");
+        Check(!service.Repository.TryAdjustStock("euro", 0, 1, true, out _),
+            "adjust invalid denominations");
+        Check(!service.Repository.TryAdjustStockBatch("euro", [1, 0, 0], true, out _),
+            "batch invalid denominations");
+        Check(!service.Repository.TryExchangeStock("euro", [1, 0, 0], [1, 0, 0], out _),
+            "exchange invalid denominations");
+        Check(File.ReadAllBytes(ledgerFile).SequenceEqual(originalLedger),
+            "failed operations preserve the persisted ledger byte for byte");
+    }
+    File.WriteAllText(denomFile, originalDenoms);
+
     Check(service.History(10).Count > 0, "historial registra operaciones de stock");
     Check(service.History(10).All(s => s.Contains("Moneda=euro")),
         "historial escrito tras commits");
