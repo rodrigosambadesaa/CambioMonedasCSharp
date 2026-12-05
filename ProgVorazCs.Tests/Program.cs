@@ -94,6 +94,79 @@ static void ExhaustiveDifferential()
     }
 }
 
+// Same deterministic 14,008 scenarios as tests/test_algorithm_boundary_oracle.c
+// in the reference C project. Verify optimality independently by enumeration.
+static void NativeBoundaryParity()
+{
+    int checkedCases = 0;
+    int[] stocks = [2, 3, 4];
+    for (int a = 1; a <= 5; ++a)
+    for (int b = 1; b <= 5; ++b)
+    for (int c = 1; c <= 5; ++c)
+    {
+        int[] values = [a, b, c];
+        for (int amount = 0; amount <= 18; ++amount)
+        for (int mode = 0; mode < 6; ++mode)
+        {
+            bool nearest = mode >= 4;
+            if (nearest && amount == 0) continue;
+            int minimum = mode is 2 or 3 ? 1 : 0;
+            int maximum = mode >= 2 ? 4 : amount;
+            int[]? stock = mode % 2 == 1 ? stocks : null;
+            var expected = Oracle(amount, values, stock, minimum, maximum, nearest);
+            var actual = EnhancedChangeEngine.Compute(amount,
+                values.Select(x => (BigInteger)x).ToArray(),
+                stock?.Select(x => (BigInteger)x).ToArray(),
+                minimum, mode < 2 ? null : maximum, nearest);
+            string label = $"native oracle mode={mode}, denominations={a},{b},{c}, amount={amount}";
+            Check((actual is null) == (expected is null), label + ": existence");
+            if (actual is not null && expected is not null)
+            {
+                Check(actual.Counts.Length == values.Length, label + ": count vector length");
+                Check(actual.Counts.All(x => x >= 0), label + ": nonnegative counts");
+                Check(actual.Covered == expected.Value.Covered &&
+                    actual.TotalCoins == expected.Value.Pieces, label + ": optimum");
+                Check(actual.Counts.Zip(values, (pieces, value) => pieces * value)
+                    .Aggregate(BigInteger.Zero, (sum, value) => sum + value) == actual.Covered,
+                    label + ": reconstructed total");
+                if (stock is not null)
+                    Check(actual.Counts.Zip(stock, (pieces, limit) => pieces <= limit).All(x => x),
+                        label + ": stock");
+            }
+            ++checkedCases;
+        }
+    }
+
+    // The eight boundary cases shared with the native C and C++ engines.
+    void Boundary(int amount, int[] values, int[]? stock, int minimum, int? maximum,
+        bool nearest, int covered, int count)
+    {
+        var actual = EnhancedChangeEngine.Compute(amount,
+            values.Select(x => (BigInteger)x).ToArray(),
+            stock?.Select(x => (BigInteger)x).ToArray(), minimum, maximum, nearest);
+        Check(actual is not null && actual.Covered == covered && actual.TotalCoins == count,
+            "native threshold parity");
+        Check(actual!.Counts.Zip(values, (pieces, value) => pieces * value)
+            .Aggregate(BigInteger.Zero, (sum, value) => sum + value) == covered,
+            "native threshold reconstruction");
+        if (stock is not null)
+            Check(actual.Counts.Zip(stock, (pieces, limit) => pieces <= limit).All(x => x),
+                "native threshold stock");
+        ++checkedCases;
+    }
+    Boundary(50002, [4, 3, 1], null, 0, null, false, 50002, 12501);
+    Boundary(50002, [4, 3, 1], [20000, 20000, 20000], 0, null, false, 50002, 12501);
+    Boundary(50001, [50001], null, 1, 1, false, 50001, 1);
+    Boundary(50001, [50001], [1], 1, 1, false, 50001, 1);
+    Boundary(50001, [1], null, 0, 1, true, 1, 1);
+    Boundary(50001, [1], [50001], 0, 1, true, 1, 1);
+    Boundary(50001, [50000], null, 0, 1, true, 50000, 1);
+    Boundary(50001, [50000], [1], 0, 1, true, 50000, 1);
+    Check(checkedCases == 14008, "native boundary oracle scenario count");
+    Console.WriteLine($"Native boundary audit: {checkedCases} scenarios passed.");
+}
+
+NativeBoundaryParity();
 ExhaustiveDifferential();
 Match(6, [4,3,1], null, 0, null, true, 2);
 Match(12345, [10000,5000,2000,1000,500,200,100,50,25,10,5,1],
