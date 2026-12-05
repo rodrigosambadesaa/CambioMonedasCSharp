@@ -130,19 +130,20 @@ internal static class StockLedger
         operation();
     }
 
-    public static bool Replace(string path, string name, int expected,
+    public static bool Replace(string path, string name, Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> values)
     {
-        return Apply(path, name, expected,
-            _ => values.Count == expected && values.All(v => v >= 0) ? values.ToArray() : null,
+        return Apply(path, name, loadDenominations,
+            (_, current) => values.Count == current.Length && values.All(v => v >= 0) ? values.ToArray() : null,
             out _);
     }
 
-    public static bool Consume(string path, string name, int expected,
+    public static bool Consume(string path, string name, Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> requested, out List<BigInteger> remainder)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, (denominations, current) =>
         {
+            int expected = current.Length;
             if (requested.Count != expected || requested.Any(v => v < 0)) return null;
             for (int i = 0; i < expected; i++)
                 if (requested[i] > current[i]) return null;
@@ -154,15 +155,24 @@ internal static class StockLedger
     /// Receive and dispense denominations within a single locked stock update.
     /// Incoming physical coins are available before outgoing coins are checked.
     /// </summary>
-    public static bool Exchange(string path, string name, int expected,
+    public static bool Exchange(string path, string name, Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> received, IReadOnlyList<BigInteger> returned,
         out List<BigInteger> updated)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, (denominations, current) =>
         {
+            int expected = current.Length;
             if (received.Count != expected || returned.Count != expected
                 || received.Any(x => x < 0) || returned.Any(x => x < 0))
                 return null;
+            // Monetary equality is checked inside the same lock as the stock update.
+            BigInteger incoming = BigInteger.Zero, outgoing = BigInteger.Zero;
+            for (int i = 0; i < expected; ++i)
+            {
+                incoming += denominations[i] * received[i];
+                outgoing += denominations[i] * returned[i];
+            }
+            if (incoming != outgoing) return null;
             BigInteger[] next = new BigInteger[expected];
             for (int i = 0; i < expected; i++)
             {
@@ -173,11 +183,12 @@ internal static class StockLedger
         }, out updated);
     }
 
-    public static bool Adjust(string path, string name, int expected, int index,
+    public static bool Adjust(string path, string name, Func<IReadOnlyList<BigInteger>?> loadDenominations, int index,
         BigInteger delta, bool add, out List<BigInteger> updated)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, (denominations, current) =>
         {
+            int expected = current.Length;
             if (index < 0 || index >= expected || delta < 0 ||
                 !add && current[index] < delta) return null;
             current[index] = add ? current[index] + delta : current[index] - delta;
@@ -189,11 +200,12 @@ internal static class StockLedger
     /// All quantities are calculated against the current locked ledger.
     /// A rejected denomination prevents every write in the batch.
     /// </summary>
-    public static bool AdjustBatch(string path, string name, int expected,
+    public static bool AdjustBatch(string path, string name, Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> deltas, bool add, out List<BigInteger> updated)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, (denominations, current) =>
         {
+            int expected = current.Length;
             if (deltas.Count != expected || deltas.Any(v => v < 0))
                 return null;
 
@@ -235,11 +247,10 @@ internal static class StockLedger
         throw new IOException("No se pudo reemplazar el stock de forma atómica.");
     }
 
-    private static bool Apply(string path, string currency, int expected,
-        Func<BigInteger[], BigInteger[]?> transform, out List<BigInteger> final)
+    private static bool Apply(string path, string currency, Func<IReadOnlyList<BigInteger>?> loadDenominations,
+        Func<IReadOnlyList<BigInteger>, BigInteger[], BigInteger[]?> transform, out List<BigInteger> final)
     {
         final = [];
-        if (expected <= 0) return false;
         // Do not call File.Exists(stock.txt) before acquiring stock.txt.lock:
         // on Windows an atomic rename can make File.Exists transiently false,
         // converting a valid concurrent transaction into a spurious rejection.
@@ -248,6 +259,9 @@ internal static class StockLedger
         try
         {
             using IDisposable held = Acquire(path);
+            IReadOnlyList<BigInteger>? denominations = loadDenominations();
+            if (!CurrencyRepository.AreValidDenominations(denominations)) return false;
+            int expected = denominations!.Count;
             string[] lines = File.ReadAllLines(path);
             string key = TextKey.Normalize(currency);
             int header = Array.FindIndex(lines, line => TextKey.Normalize(line) == key);
@@ -266,7 +280,7 @@ internal static class StockLedger
             }
             // Nunca escribir sobre el encabezado de la siguiente moneda.
             if (values.Count != expected) return false;
-            BigInteger[]? newValues = transform(values.ToArray());
+            BigInteger[]? newValues = transform(denominations!, values.ToArray());
             if (newValues is null || newValues.Length != expected ||
                 newValues.Any(v => v < 0)) return false;
 

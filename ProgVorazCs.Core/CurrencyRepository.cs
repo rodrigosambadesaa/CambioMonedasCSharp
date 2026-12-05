@@ -47,10 +47,30 @@ public sealed class CurrencyRepository
         return LoadCurrencyNumbers(stockPath, currencyName, convertMinusOneToZero: true);
     }
 
+    internal static bool AreValidDenominations(IReadOnlyList<BigInteger>? denominations)
+    {
+        if (denominations is null || denominations.Count == 0)
+            return false;
+        for (int i = 0; i < denominations.Count; ++i)
+        {
+            if (denominations[i] <= 0 ||
+                i > 0 && denominations[i - 1] <= denominations[i])
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Validate the exact loaded denomination and stock vectors.</summary>
+    public static bool AreValidVectors(IReadOnlyList<BigInteger>? denominations,
+        IReadOnlyList<BigInteger>? stock)
+    {
+        return AreValidDenominations(denominations) && stock is not null &&
+            denominations!.Count == stock.Count && stock.All(value => value >= 0);
+    }
+
     public bool UpdateStock(string currencyName, IReadOnlyList<BigInteger> stock)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Replace(stockPath, currencyName, count, stock);
+        return StockLedger.Replace(stockPath, currencyName, () => LoadDenominations(currencyName), stock);
     }
 
     /// <summary>
@@ -60,15 +80,13 @@ public sealed class CurrencyRepository
     public bool TryConsumeStock(string currencyName, IReadOnlyList<BigInteger> consumed,
         out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Consume(stockPath, currencyName, count, consumed, out updated);
+        return StockLedger.Consume(stockPath, currencyName, () => LoadDenominations(currencyName), consumed, out updated);
     }
 
     public bool TryAdjustStock(string currencyName, int index, BigInteger delta, bool add,
         out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Adjust(stockPath, currencyName, count, index, delta, add, out updated);
+        return StockLedger.Adjust(stockPath, currencyName, () => LoadDenominations(currencyName), index, delta, add, out updated);
     }
 
     /// <summary>
@@ -78,41 +96,22 @@ public sealed class CurrencyRepository
     public bool TryAdjustStockBatch(string currencyName, IReadOnlyList<BigInteger> deltas,
         bool add, out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.AdjustBatch(stockPath, currencyName, count, deltas, add, out updated);
+        return StockLedger.AdjustBatch(stockPath, currencyName, () => LoadDenominations(currencyName), deltas, add, out updated);
     }
 
     public bool TryExchangeStock(string currencyName,
         IReadOnlyList<BigInteger> received, IReadOnlyList<BigInteger> returned,
         out List<BigInteger> updated)
     {
-        updated = [];
-        List<BigInteger>? denominations = LoadDenominations(currencyName);
-        if (denominations is null || denominations.Count == 0 ||
-            denominations.Any(d => d <= 0) ||
-            received.Count != denominations.Count || returned.Count != denominations.Count ||
-            received.Any(n => n < 0) || returned.Any(n => n < 0))
-            return false;
-
-        // Enforce equal monetary value in the repository itself, including
-        // callers that bypass the SpecificExchange UI/service facade.
-        BigInteger incoming = BigInteger.Zero, outgoing = BigInteger.Zero;
-        for (int i = 0; i < denominations.Count; i++)
-        {
-            incoming += denominations[i] * received[i];
-            outgoing += denominations[i] * returned[i];
-        }
-        if (incoming != outgoing) return false;
-
-        return StockLedger.Exchange(stockPath, currencyName, denominations.Count,
-            received, returned, out updated);
+        return StockLedger.Exchange(stockPath, currencyName,
+            () => LoadDenominations(currencyName), received, returned, out updated);
     }
 
     public CurrencyData? LoadCurrency(string currencyName)
     {
         List<BigInteger>? denominations = LoadDenominations(currencyName);
         List<BigInteger>? stock = LoadStock(currencyName);
-        if (denominations is null || stock is null || denominations.Count != stock.Count)
+        if (!AreValidVectors(denominations, stock))
         {
             return null;
         }
@@ -120,8 +119,8 @@ public sealed class CurrencyRepository
         return new CurrencyData
         {
             Name = currencyName,
-            Denominations = denominations,
-            Stock = stock,
+            Denominations = denominations!,
+            Stock = stock!,
         };
     }
 
