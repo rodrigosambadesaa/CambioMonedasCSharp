@@ -730,6 +730,26 @@ foreach (int boundarySize in new[] { 20, 128, 512, 2048 })
             "general division oracle reconstruction");
     }
 }
+// Carry, borrow and cancellation properties matching the native decimal buffers.
+// Expected values follow directly from powers of ten, not the API under test.
+foreach (int arithmeticDigits in new[] { 20, 128, 512, 2048, 10000 })
+{
+    BigInteger power = BigInteger.Pow(10, arithmeticDigits);
+    BigInteger nines = power - 1;
+    Check(BigIntArithmetic.Add(nines, BigInteger.One) == power,
+        $"BigInt carry over {arithmeticDigits} digits");
+    Check(BigIntArithmetic.Subtract(power, BigInteger.One) == nines,
+        $"BigInt borrow over {arithmeticDigits} digits");
+    Check(BigIntArithmetic.Subtract(power, nines).IsOne,
+        $"BigInt near-total cancellation over {arithmeticDigits} digits");
+    Check(BigIntArithmetic.Subtract(nines, nines).IsZero,
+        $"BigInt equal subtraction over {arithmeticDigits} digits");
+    Check(BigIntArithmetic.Multiply(nines, 9) == 9 * power - 9,
+        $"BigInt asymmetric product over {arithmeticDigits} digits");
+    if (arithmeticDigits <= 2048)
+        Check(BigIntArithmetic.Multiply(nines, nines) == power * power - 2 * power + 1,
+            $"BigInt square over {arithmeticDigits} digits");
+}
 BigInteger enormousDenomination = BigInteger.Pow(10, 1000);
 Check(BigIntArithmetic.MonetaryValue([enormousDenomination, 1],
     [enormousDenomination, 7]) == BigInteger.Pow(10, 2000) + 7,
