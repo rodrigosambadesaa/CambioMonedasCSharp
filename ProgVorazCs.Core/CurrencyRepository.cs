@@ -1,6 +1,4 @@
-﻿using System.Globalization;
-using System.Numerics;
-using System.Text;
+﻿using System.Numerics;
 
 namespace ProgVorazCs.Core;
 
@@ -23,7 +21,7 @@ public sealed class CurrencyRepository
 
         foreach (string token in tokens)
         {
-            if (IsNonNegativeInteger(token))
+            if (StockTextReader.IsDigits(token))
             {
                 continue;
             }
@@ -168,56 +166,6 @@ public sealed class CurrencyRepository
 
     private static List<BigInteger>? LoadCurrencyNumbers(string path, string currencyName, bool convertMinusOneToZero)
     {
-        List<string> tokens = ReadTokens(path);
-        string target = TextKey.Normalize(currencyName);
-
-        bool inSection = false;
-        List<BigInteger> values = [];
-
-        foreach (string token in tokens)
-        {
-            if (!inSection)
-            {
-                if (TextKey.Normalize(token) == target)
-                {
-                    inSection = true;
-                }
-
-                continue;
-            }
-
-            string t = token;
-            if (convertMinusOneToZero && t == "-1")
-            {
-                t = "0";
-            }
-
-            if (!IsNonNegativeInteger(t))
-            {
-                break;
-            }
-
-            values.Add(BigInteger.Parse(t, CultureInfo.InvariantCulture));
-        }
-
-        return values.Count == 0 ? null : values;
-    }
-
-    private static bool IsNonNegativeInteger(string text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return false;
-        }
-
-        foreach (char c in text)
-        {
-            if (c < '0' || c > '9')
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return StockTextReader.ReadCurrency(ReadTokens(path), currencyName, convertMinusOneToZero);
     }
 }

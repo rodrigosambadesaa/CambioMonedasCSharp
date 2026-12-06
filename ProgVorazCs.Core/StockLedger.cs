@@ -239,7 +239,7 @@ internal static class StockLedger
         Func<BigInteger[], BigInteger[]?> transform, out List<BigInteger> final)
     {
         final = [];
-        if (expected <= 0) return false;
+        if (expected <= 0 || expected > StockTextReader.MaxDenominations) return false;
         // Do not call File.Exists(stock.txt) before acquiring stock.txt.lock:
         // on Windows an atomic rename can make File.Exists transiently false,
         // converting a valid concurrent transaction into a spurious rejection.
@@ -249,6 +249,7 @@ internal static class StockLedger
         {
             using IDisposable held = Acquire(path);
             string[] lines = File.ReadAllLines(path);
+            if (lines.Any(line => !StockTextReader.IsBounded(line))) return false;
             string key = TextKey.Normalize(currency);
             int header = Array.FindIndex(lines, line => TextKey.Normalize(line) == key);
             if (header < 0) return false;
@@ -258,10 +259,9 @@ internal static class StockLedger
             while (after < lines.Length)
             {
                 string token = lines[after].Trim();
-                if (token == "-1") values.Add(BigInteger.Zero);
-                else if (token.Length > 0 && token.All(c => c >= '0' && c <= '9'))
-                    values.Add(BigInteger.Parse(token, NumberStyles.None, CultureInfo.InvariantCulture));
-                else break;
+                if (!StockTextReader.TryParseQuantity(token, true, out BigInteger quantity))
+                    break;
+                values.Add(quantity);
                 after++;
             }
             // Nunca escribir sobre el encabezado de la siguiente moneda.
@@ -271,8 +271,11 @@ internal static class StockLedger
                 newValues.Any(v => v < 0)) return false;
 
             for (int i = 0; i < expected; ++i)
-                lines[header + 1 + i] = newValues[i].IsZero ? "-1"
-                    : newValues[i].ToString(CultureInfo.InvariantCulture);
+            {
+                string? encoded = StockTextReader.EncodeQuantity(newValues[i]);
+                if (encoded is null) return false;
+                lines[header + 1 + i] = encoded;
+            }
 
             staging = Path.Combine(Path.GetDirectoryName(path)!,
                 ".stock-" + Guid.NewGuid().ToString("N") + ".tmp");
