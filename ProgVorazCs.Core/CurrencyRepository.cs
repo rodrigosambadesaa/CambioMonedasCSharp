@@ -94,12 +94,8 @@ public sealed class CurrencyRepository
 
         // Enforce equal monetary value in the repository itself, including
         // callers that bypass the SpecificExchange UI/service facade.
-        BigInteger incoming = BigInteger.Zero, outgoing = BigInteger.Zero;
-        for (int i = 0; i < denominations.Count; i++)
-        {
-            incoming += denominations[i] * received[i];
-            outgoing += denominations[i] * returned[i];
-        }
+        BigInteger incoming = BigIntArithmetic.MonetaryValue(denominations, received);
+        BigInteger outgoing = BigIntArithmetic.MonetaryValue(denominations, returned);
         if (incoming != outgoing) return false;
 
         return StockLedger.Exchange(stockPath, currencyName, denominations.Count,

@@ -82,6 +82,21 @@ public static class BigIntArithmetic
         return (quotient, remainder);
     }
 
+    /// <summary>Sum a nonempty vector of nonnegative quantities exactly.</summary>
+    public static BigInteger PieceCount(IReadOnlyList<BigInteger> counts)
+    {
+        ArgumentNullException.ThrowIfNull(counts);
+        if (counts.Count == 0)
+            throw new ArgumentException("Count vector is empty.", nameof(counts));
+        BigInteger total = BigInteger.Zero;
+        foreach (BigInteger count in counts)
+        {
+            RequireNonnegative(count, nameof(counts));
+            total += count;
+        }
+        return total;
+    }
+
     /// <summary>
     /// Calculate the exact monetary value of a denomination/count vector.
     /// Both lists must describe the same nonempty set of denominations,
