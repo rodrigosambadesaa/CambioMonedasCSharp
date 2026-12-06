@@ -84,9 +84,8 @@ public sealed partial class PortableServices
         if (!Validate(key))
             throw new ArgumentException("Moneda inexistente o inventario inconsistente.");
         CurrencyData data = repository.LoadCurrency(key)!;
-        BigInteger pieces = data.Stock.Aggregate(BigInteger.Zero, (a, b) => a+b);
-        BigInteger value = data.Denominations.Zip(data.Stock, (d, s) => d*s)
-            .Aggregate(BigInteger.Zero, (a, b) => a+b);
+        BigInteger pieces = BigIntArithmetic.PieceCount(data.Stock);
+        BigInteger value = BigIntArithmetic.MonetaryValue(data.Denominations, data.Stock);
         return "Moneda=" + key + " Denominaciones=" + data.Denominations.Count
             + " Min=" + data.Denominations.Min()
             + " Max=" + data.Denominations.Max()
@@ -104,9 +103,8 @@ public sealed partial class PortableServices
                 if (!Validate(name)) continue;
                 CurrencyData c = repository.LoadCurrency(name)!;
                 writer.WriteLine(name + " | denominaciones=" + c.Denominations.Count
-                    + " | piezas=" + c.Stock.Aggregate(BigInteger.Zero, (a,b) => a + b)
-                    + " | valor_centimos=" + c.Denominations.Zip(c.Stock, (d,s) => d*s)
-                        .Aggregate(BigInteger.Zero, (a,b) => a + b));
+                    + " | piezas=" + BigIntArithmetic.PieceCount(c.Stock)
+                    + " | valor_centimos=" + BigIntArithmetic.MonetaryValue(c.Denominations, c.Stock));
             }
         });
     }

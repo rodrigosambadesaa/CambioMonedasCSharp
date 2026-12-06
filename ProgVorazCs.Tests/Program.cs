@@ -638,28 +638,7 @@ foreach (int arithmeticDigits in new[] { 20, 128, 512, 2048, 10000 })
         Check(BigIntArithmetic.Multiply(nines, nines) == power * power - 2 * power + 1,
             $"BigInt square over {arithmeticDigits} digits");
 }
-BigInteger enormousDenomination = BigInteger.Pow(10, 1000);
-Check(BigIntArithmetic.MonetaryValue([enormousDenomination, 1],
-    [enormousDenomination, 7]) == BigInteger.Pow(10, 2000) + 7,
-    "BigInt monetary vector remains exact");
-Check(BigIntArithmetic.MonetaryValue([5, 2, 1], [0, 0, 0]).IsZero,
-    "BigInt zero monetary vector");
-foreach (var invalidVector in new (BigInteger[] Denominations, BigInteger[] Counts)[]
-{
-    ([], []), ([5, 1], [1]), ([0], [1]), ([-1], [1]), ([1], [-1])
-})
-{
-    bool rejected = false;
-    try
-    {
-        BigIntArithmetic.MonetaryValue(invalidVector.Denominations, invalidVector.Counts);
-    }
-    catch (ArgumentException)
-    {
-        rejected = true;
-    }
-    Check(rejected, "BigInt rejects invalid monetary vector");
-}
+MonetaryVectorTests.Run();
 Check(BigIntArithmetic.MultiplyDecimalHalfUp(3, 0.5m) == 2, "BigInt half-up");
 Check(BigIntArithmetic.MultiplyDecimalHalfUp(BigInteger.Pow(10, 1000), 1.25m)
     == 125 * BigInteger.Pow(10, 998), "BigInt 1000-digit decimal conversion");
