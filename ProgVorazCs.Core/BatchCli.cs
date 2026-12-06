@@ -44,55 +44,6 @@ public sealed partial class PortableServices
         return fields;
     }
 
-    private static bool TryBatchCount(string text, out int result)
-    {
-        result = 0;
-        if (text.Length == 0)
-            return false;
-        foreach (char character in text)
-        {
-            if (character < '0' || character > '9')
-                return false;
-            int digit = character - '0';
-            if (result > (int.MaxValue - digit) / 10)
-                return false;
-            result = result * 10 + digit;
-        }
-        return true;
-    }
-
-    private static bool TryBatchRange(string text, out int minimum, out int? maximum)
-    {
-        minimum = 0;
-        maximum = null;
-        if (text.Length == 0)
-            return true;
-
-        bool exact = text[0] == '=';
-        if (exact)
-        {
-            if (!TryBatchCount(text[1..], out minimum))
-                return false;
-            maximum = minimum;
-            return true;
-        }
-
-        int dash = text.IndexOf('-');
-        if (dash < 0)
-        {
-            if (!TryBatchCount(text, out int upper))
-                return false;
-            maximum = upper;
-            return true;
-        }
-
-        if (!TryBatchCount(text[..dash], out minimum) ||
-            !TryBatchCount(text[(dash + 1)..], out int limit) || minimum > limit)
-            return false;
-        maximum = limit;
-        return true;
-    }
-
     private static void RejectBatchRow(TextWriter output, TextWriter? log,
         long line, string amount, string note, string diagnostic)
     {
@@ -135,7 +86,7 @@ public sealed partial class PortableServices
                 continue;
             }
 
-            if (!TryBatchRange(fields.ElementAtOrDefault(3) ?? "", out int min, out int? max))
+            if (!CoinRange.TryParse(fields.ElementAtOrDefault(3) ?? "", true, false, out int min, out int? max))
             {
                 RejectBatchRow(output, log, lineNumber, amountText, english ? "invalid range" : "rango invalido",
                     "invalid range");

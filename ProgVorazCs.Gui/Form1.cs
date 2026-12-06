@@ -258,42 +258,6 @@ public partial class Form1 : Form
         RefreshStockView();
     }
 
-    private static bool TryCount(string text, out int count)
-    {
-        count = 0;
-        if (!BigIntArithmetic.TryParseNonnegative(text, out BigInteger value) ||
-            value > int.MaxValue)
-            return false;
-        count = (int)value;
-        return true;
-    }
-
-    private static bool TryRange(string text, out int minimum, out int? maximum)
-    {
-        minimum = 0;
-        maximum = null;
-        text = text.Trim();
-        if (text.Length == 0) return true;
-        if (text.StartsWith('='))
-        {
-            if (!TryCount(text[1..], out minimum)) return false;
-            maximum = minimum;
-            return true;
-        }
-        string[] fields = text.Split('-', 2);
-        if (fields.Length == 1)
-        {
-            if (!TryCount(fields[0], out int upper)) return false;
-            maximum = upper;
-            return true;
-        }
-        if (!TryCount(fields[0], out minimum) ||
-            !TryCount(fields[1], out int upperBound) || minimum > upperBound)
-            return false;
-        maximum = upperBound;
-        return true;
-    }
-
     private void CalculateChange()
     {
         if (current is null)
@@ -316,7 +280,7 @@ public partial class Form1 : Form
             amount = BigIntArithmetic.Subtract(payment, amount);
         }
 
-        if (!TryRange(txtRange.Text, out int minimum, out int? maximum))
+        if (!CoinRange.TryParse(txtRange.Text, true, true, out int minimum, out int? maximum))
         {
             MessageBox.Show("Rango invalido. Usa max, min-max o =exacto.", "Cambio",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
