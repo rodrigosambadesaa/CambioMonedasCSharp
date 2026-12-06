@@ -1,7 +1,8 @@
 using System.Numerics;
+using System.Diagnostics.CodeAnalysis;
 using ProgVorazCs.Core;
 
-static void Check(bool condition, string reason)
+static void Check([DoesNotReturnIf(false)] bool condition, string reason)
 {
     if (!condition) throw new Exception(reason);
 }
@@ -533,75 +534,9 @@ foreach (string invalidRateReply in new[]
 
 Check(!JsonIo.IsValidCurrency(null), "JSON missing currency rejected");
 
-// Standalone CSV and diagnostic modules: preserve quoting and line boundaries.
-Check(CsvIo.Escape("ordinary") == "ordinary", "CSV plain field");
-Check(CsvIo.Escape("a,b") == "\"a,b\"", "CSV comma");
-Check(CsvIo.Escape("a\"b") == "\"a\"\"b\"", "CSV quote");
-Check(CsvIo.Escape("a\rb") == "\"a\rb\"", "CSV carriage return");
-Check(CsvIo.Escape("a\nb") == "\"a\nb\"", "CSV line feed");
-using (var csvOutput = new StringWriter())
-{
-    CsvIo.WriteHeader(csvOutput, true);
-    CsvIo.WriteRow(csvOutput, "a", "euro", "6", "OK", "a,b");
-    Check(csvOutput.ToString().Contains("mode,currency,amount,result,note"), "CSV header");
-    Check(csvOutput.ToString().Contains("a,euro,6,OK,\"a,b\""), "CSV row");
-}
+CsvIoTests.Run();
 DiagnosticLoggerTests.Run();
-// A malformed late field must not leave a partial row in the output.
-using (var invalidCsv = new StringWriter())
-{
-    bool rejected = false;
-    try
-    {
-        CsvIo.WriteRow(invalidCsv, "valid", null!);
-    }
-    catch (ArgumentNullException)
-    {
-        rejected = true;
-    }
-    Check(rejected && invalidCsv.ToString().Length == 0,
-        "CSV rejects null field before writing");
-}
-using (var closedCsv = new StringWriter())
-{
-    closedCsv.Close();
-    bool rejected = false;
-    try
-    {
-        CsvIo.WriteRow(closedCsv, "valid");
-    }
-    catch (ObjectDisposedException)
-    {
-        rejected = true;
-    }
-    Check(rejected, "CSV propagates writer failure");
-}
-
-// Locale API parity: the original C aliases plus the existing C# normalization.
-Check(ProgVorazLocale.SetFromCode("English"), "locale English");
-Check(ProgVorazLocale.IsEnglish() && ProgVorazLocale.Code() == "en", "locale code");
-Check(ProgVorazLocale.Translate("hola", "hello") == "hello", "locale translation");
-Check(!ProgVorazLocale.SetFromCode("invalid") && ProgVorazLocale.IsEnglish(), "invalid locale preserves state");
-Check(ProgVorazLocale.SetFromCode("español"), "locale Spanish");
-foreach (var (alias, expected) in new (string, string)[]
-{
-    ("EUR", "euro"), ("euros", "euro"), ("US dollar", "dolar"), ("dólares", "dolar"),
-    ("Japanese yen", "yen"), ("British pound", "libra"), ("Swiss franc", "franco_suizo"),
-    ("Canadian dollar", "dolar_canadiense"), ("Australian dollar", "dolar_australiano"),
-    ("Chinese yuan", "yuan_chino"), ("Mexican peso", "peso_mexicano"),
-    ("custom currency", "custom_currency")
-})
-    Check(PortableServices.MapCurrency(alias) == expected, "currency alias " + alias);
-Check(ProgVorazLocale.IsExit("QUIT") && ProgVorazLocale.IsBack("back")
-    && ProgVorazLocale.IsMode("mode") && ProgVorazLocale.IsHistory("history")
-    && ProgVorazLocale.IsSummary("summary") && ProgVorazLocale.IsSnapshot("snapshot")
-    && ProgVorazLocale.IsRestore("restore") && ProgVorazLocale.IsReport("report")
-    && ProgVorazLocale.IsJson("JSON") && ProgVorazLocale.IsConvert("convert")
-    && ProgVorazLocale.IsLimited("limited") && ProgVorazLocale.IsUnlimited("unlimited")
-    && ProgVorazLocale.IsAdd("añadir") && ProgVorazLocale.IsRemove("remove")
-    && ProgVorazLocale.IsCalculate("calculate") && ProgVorazLocale.IsRegister("register")
-    && ProgVorazLocale.IsSpecific("specific") && ProgVorazLocale.IsTraditional("traditional")
-    && ProgVorazLocale.IsLimit("limit") && !ProgVorazLocale.IsExit(null), "locale command aliases");
+LocaleTests.Run();
 
 // Native BigInteger arithmetic contract: ASCII grammar, carry and division.
 Check(BigIntArithmetic.TryParseNonnegative("000123", out BigInteger parsed)
