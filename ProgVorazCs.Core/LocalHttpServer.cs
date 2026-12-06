@@ -1,49 +1,73 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 
 namespace ProgVorazCs.Core;
 
 /// <summary>
-/// Implementacion HTTP de los tres endpoints del servidor C.
-/// Solo loopback, sin acceso externo, sin ficheros temporales compartidos.
+/// Loopback-only HTTP/1.0 and HTTP/1.1 service for the native endpoints.
+/// Parse raw request bytes before dispatch so ambiguous framing is not lost
+/// through framework-specific header normalization. One request per socket.
 /// </summary>
 public static class LocalHttpServer
 {
     private const int MaxRequestBytes = 1024 * 1024;
+    private const int MaxHeaderBytes = 8191;
     private const int MaxConcurrentRequests = 32;
+    private const int RejectionDrainBytes = 8192;
+    private static readonly TimeSpan RequestDeadline = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan HeaderDeadline = TimeSpan.FromSeconds(5);
 
     public static async Task ServeAsync(PortableServices services, int port, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(services);
-        if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
-        using HttpListener listener = new();
-        listener.Prefixes.Add("http://127.0.0.1:" + port + "/");
-        listener.Start();
+        if (port is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(port));
+        }
+
+        // Finite lifetime, matching the native test hook. Count accepted
+        // connections, including malformed requests and incomplete headers.
+        ulong limit = 0;
+        string? configuredLimit = Environment.GetEnvironmentVariable("PROGVORAZ_HTTP_MAX_REQUESTS");
+        if (!string.IsNullOrEmpty(configuredLimit) &&
+            (!ulong.TryParse(configuredLimit, NumberStyles.None, CultureInfo.InvariantCulture,
+                out limit) || limit == 0))
+        {
+            throw new ArgumentException("Invalid HTTP request limit.");
+        }
+
+        TcpListener listener = new(IPAddress.Loopback, port);
         var handlers = new HashSet<Task>();
+        ulong served = 0;
+        listener.Start(MaxConcurrentRequests);
         try
         {
-            while (!cancel.IsCancellationRequested)
+            while (!cancel.IsCancellationRequested && (limit == 0 || served < limit))
             {
-                HttpListenerContext context;
-                try { context = await listener.GetContextAsync().WaitAsync(cancel); }
-                catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
-
-                // Reap completed handlers and cap concurrent clients. A stalled
-                // request body must never monopolize the accept loop or starve
-                // independent health checks and short requests.
                 foreach (Task completed in handlers.Where(task => task.IsCompleted).ToArray())
                 {
                     handlers.Remove(completed);
                     await completed;
                 }
+
+                // Bound all active sockets, including incomplete headers.
                 if (handlers.Count >= MaxConcurrentRequests)
                 {
                     Task completed = await Task.WhenAny(handlers);
                     handlers.Remove(completed);
                     await completed;
                 }
-                handlers.Add(HandleSafelyAsync(services, context, cancel));
+
+                TcpClient client = await listener.AcceptTcpClientAsync(cancel);
+                ++served;
+                handlers.Add(HandleSafelyAsync(services, client, cancel));
             }
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            // Normal shutdown; linked deadlines release pending reads.
         }
         finally
         {
@@ -52,197 +76,194 @@ public static class LocalHttpServer
         }
     }
 
-    private static async Task HandleSafelyAsync(PortableServices services,
-        HttpListenerContext context, CancellationToken cancel)
+    private static async Task HandleSafelyAsync(PortableServices services, TcpClient client,
+        CancellationToken cancel)
     {
-        try { await HandleAsync(services, context, cancel); }
-        catch (Exception error)
+        using (client)
         {
-            // Diagnostics do not include untrusted request contents.
-            if (!cancel.IsCancellationRequested)
-                Console.Error.WriteLine("HTTP handler: " + error.GetType().Name);
-            // One malformed or abruptly disconnected client must not terminate
-            // the listener or leave an unobserved request-handler exception.
-            try { context.Response.Abort(); }
-            catch (HttpListenerException) { }
-            catch (ObjectDisposedException) { }
-        }
-    }
-
-    // HttpListener parses the request before dispatch. Validate the framing
-    // information it exposes; malformed raw fields may already have been
-    // rejected by the platform and are not accessible to this layer.
-    private static int ValidateFraming(HttpListenerRequest request)
-    {
-        if (request.Headers.GetValues("Transfer-Encoding") is { Length: > 0 })
-            return 400;
-
-        string[]? lengths = request.Headers.GetValues("Content-Length");
-        if (lengths is not null)
-        {
-            if (lengths.Length != 1)
-                return 400;
-            string text = lengths[0].Trim(' ', '\t');
-            if (text.Length == 0)
-                return 400;
-            long parsed = 0;
-            bool excessive = false;
-            foreach (char digit in text)
+            try
             {
-                if (digit is < '0' or > '9')
-                    return 400;
-                int value = digit - '0';
-                if (parsed > (MaxRequestBytes - value) / 10)
-                    excessive = true;
-                if (!excessive)
-                    parsed = parsed * 10 + value;
+                using NetworkStream stream = client.GetStream();
+                using var requestDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                requestDeadline.CancelAfter(RequestDeadline);
+                await HandleAsync(services, client, stream, requestDeadline.Token);
             }
-            if (excessive)
-                return 413;
-            if (parsed != request.ContentLength64)
-                return 400;
+            catch (Exception exception) when (exception is OperationCanceledException or
+                IOException or SocketException or ObjectDisposedException)
+            {
+                // Disconnects, resets and deadlines are per-client events.
+            }
+            catch (Exception exception)
+            {
+                // Do not disclose untrusted request contents or abandon the listener.
+                Console.Error.WriteLine("HTTP handler: " + exception.GetType().Name);
+            }
         }
-
-        if (request.ContentLength64 > MaxRequestBytes)
-            return 413;
-        return 0;
     }
 
-    private static async Task HandleAsync(PortableServices services,
-        HttpListenerContext context, CancellationToken cancel)
+    // Return exact header boundary and number of bytes already buffered.
+    // Inspect only new bytes and their three-byte overlap with the last read.
+    private static async Task<(int HeaderEnd, int Total)> ReadHeaderAsync(NetworkStream stream,
+        byte[] buffer, CancellationToken requestToken)
     {
-        // Timeout is per accepted request, not a server-wide cancellation.
-        // Otherwise a half-sent POST monopolizes the sequential listener.
-        using var requestDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        requestDeadline.CancelAfter(TimeSpan.FromSeconds(8));
-        CancellationToken requestToken = requestDeadline.Token;
-        // HttpListener's request stream may not honour cancellation while
-        // waiting for a peer to send more bytes. Explicitly abort the response
-        // so its native pending read can be released as well.
-        using var abortOnTimeout = requestToken.Register(() =>
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
+        deadline.CancelAfter(HeaderDeadline);
+        int total = 0;
+        while (total < buffer.Length)
         {
-            try { context.Response.Abort(); }
-            catch (HttpListenerException) { }
-            catch (ObjectDisposedException) { }
-        });
+            int read = await stream.ReadAsync(buffer.AsMemory(total), deadline.Token);
+            if (read == 0)
+            {
+                throw new EndOfStreamException("HTTP header incomplete.");
+            }
+
+            int start = Math.Max(0, total - 3);
+            total += read;
+            int marker = buffer.AsSpan(start, total - start).IndexOf("\r\n\r\n"u8);
+            if (marker >= 0)
+            {
+                return (start + marker + 4, total);
+            }
+        }
+        throw new IOException("HTTP header exceeds limit.");
+    }
+
+    private static async Task ReadExactlyAsync(NetworkStream stream, Memory<byte> destination,
+        CancellationToken token)
+    {
+        while (!destination.IsEmpty)
+        {
+            int read = await stream.ReadAsync(destination, token);
+            if (read == 0)
+            {
+                throw new EndOfStreamException("HTTP body incomplete.");
+            }
+            destination = destination[read..];
+        }
+    }
+
+    private static async Task FinishRejectedAsync(TcpClient client, NetworkStream stream,
+        int drainBudget, TimeSpan drainTimeout, CancellationToken token)
+    {
+        // Half-close the write direction so an error response reaches the
+        // peer even if it sent more body bytes than we were willing to read.
+        client.Client.Shutdown(SocketShutdown.Send);
+        using var drainDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        drainDeadline.CancelAfter(drainTimeout);
+        byte[] discard = new byte[Math.Min(RejectionDrainBytes, Math.Max(1, drainBudget))];
+        int remaining = drainBudget;
         try
         {
-            string path = context.Request.Url?.AbsolutePath ?? "";
-            string method = context.Request.HttpMethod;
-            int framing = ValidateFraming(context.Request);
-            if (framing == 400 || (framing == 413 && !(method == "POST" && path == "/batch")))
+            while (remaining > 0)
             {
-                context.Response.KeepAlive = false;
-                await SendAsync(context.Response, framing, "text/plain",
-                    framing == 400 ? "Bad Request" : "Payload Too Large", requestToken);
-                return;
-            }
-            if (method == "GET" && path == "/health")
-            {
-                await SendAsync(context.Response, 200, "text/plain; charset=utf-8", "OK", requestToken);
-                return;
-            }
-            if (method == "GET" && path == "/export_stock_json")
-            {
-                string json;
-                lock (services) json = services.StockAsJson();
-                await SendAsync(context.Response, 200, "application/json; charset=utf-8",
-                    json, requestToken);
-                return;
-            }
-            if (method == "POST" && path == "/batch")
-            {
-                long length = context.Request.ContentLength64;
-                if (length < 0) {
-                    await SendAsync(context.Response, 411, "text/plain", "Length Required", requestToken);
-                    return;
-                }
-                if (length > MaxRequestBytes) {
-                    // Permite vaciar cuerpos marginalmente mayores para que el cliente
-                    // pueda recibir 413 sin un TCP RST por escritura interrumpida.
-                    // Se mantiene un limite estricto de memoria y de lectura.
-                    if (length <= MaxRequestBytes + 8192)
-                    {
-                        byte[] discarded = new byte[8192];
-                        long pending = length;
-                        while (pending > 0)
-                        {
-                            int n = await context.Request.InputStream.ReadAsync(
-                                discarded.AsMemory(0, (int)Math.Min(discarded.Length, pending)), requestToken)
-                                .AsTask().WaitAsync(requestToken);
-                            if (n == 0) break;
-                            pending -= n;
-                        }
-                    }
-                    context.Response.KeepAlive = false;
-                    await SendAsync(context.Response, 413, "text/plain", "Payload Too Large", requestToken);
-                    return;
-                }
-                // The validated length fits in a single bounded allocation.
-                // Avoid MemoryStream growth and the second full-size ToArray copy.
-                byte[] input = new byte[(int)length];
-                int offset = 0;
-                while (offset < input.Length)
+                int read = await stream.ReadAsync(discard.AsMemory(0,
+                    Math.Min(remaining, discard.Length)), drainDeadline.Token);
+                if (read == 0)
                 {
-                    int n = await context.Request.InputStream.ReadAsync(
-                        input.AsMemory(offset, Math.Min(8192, input.Length - offset)), requestToken)
-                        .AsTask().WaitAsync(requestToken);
-                    if (n == 0) throw new EndOfStreamException("Peticion HTTP incompleta.");
-                    offset += n;
+                    break;
                 }
-                string csv = new UTF8Encoding(false, true).GetString(input);
-                using StringReader reader = new(csv);
-                using StringWriter writer = new();
-                lock (services) services.RunBatch(reader, writer);
-                await SendAsync(context.Response, 200, "text/csv; charset=utf-8",
-                    writer.ToString(), requestToken);
-                return;
+                remaining -= read;
             }
-            await SendAsync(context.Response, 404, "text/plain", "Not Found", requestToken);
         }
         catch (OperationCanceledException)
         {
-            // Cancellation while reading/writing a client must not leak a response.
-        }
-        catch (Exception e) when (e is IOException or DecoderFallbackException or
-            ArgumentException or HttpListenerException or ObjectDisposedException)
-        {
-            // A disconnected peer may fail during SendAsync. Retrying a 400 on
-            // the already broken socket would propagate and kill the listener.
-            // Only malformed requests with an intact stream deserve a 400.
-            if (e is EndOfStreamException or DecoderFallbackException or ArgumentException)
-            {
-                try
-                {
-                    if (context.Response.OutputStream.CanWrite)
-                        await SendAsync(context.Response, 400, "text/plain", "Bad Request", requestToken);
-                }
-                catch (Exception sendError) when (sendError is IOException or
-                    HttpListenerException or ObjectDisposedException or OperationCanceledException)
-                {
-                    // The client has disconnected or the server was cancelled.
-                }
-            }
-        }
-        finally
-        {
-            try { context.Response.Close(); }
-            catch (HttpListenerException) { }
-            catch (ObjectDisposedException) { }
-            catch (IOException) { /* Client disconnected during response shutdown. */ }
+            // Rejected peers cannot extend the request lifetime indefinitely.
         }
     }
 
-    private static async Task SendAsync(HttpListenerResponse response, int status,
-        string mime, string content, CancellationToken cancel)
+    private static async Task HandleAsync(PortableServices services, TcpClient client,
+        NetworkStream stream, CancellationToken token)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(content);
-        response.KeepAlive = false;
-        response.StatusCode = status;
-        response.ContentType = mime;
-        response.ContentLength64 = bytes.Length;
-        response.Headers["X-Content-Type-Options"] = "nosniff";
-        response.Headers["Cache-Control"] = "no-store";
-        await response.OutputStream.WriteAsync(bytes, cancel);
+        byte[] headerBuffer = new byte[MaxHeaderBytes];
+        var (headerEnd, total) = await ReadHeaderAsync(stream, headerBuffer, token);
+        int status = HttpRequestParser.Parse(headerBuffer.AsSpan(0, headerEnd),
+            MaxRequestBytes, out var header);
+        int bufferedBody = total - headerEnd;
+
+        if (status != 0)
+        {
+            // Reply first; waiting for a rejected request body before sending
+            // 413 could deadlock a client waiting for the early response.
+            await SendAsync(stream, status, "text/plain", "", token);
+            bool marginalOversize = status == 413 &&
+                header.ContentLength <= MaxRequestBytes + RejectionDrainBytes;
+            int drainBudget = marginalOversize
+                ? Math.Max(0, header.ContentLength - bufferedBody) : RejectionDrainBytes;
+            TimeSpan drainTimeout = marginalOversize
+                ? RequestDeadline : TimeSpan.FromMilliseconds(100);
+            await FinishRejectedAsync(client, stream, drainBudget, drainTimeout, token);
+            return;
+        }
+
+        byte[] body = new byte[header.ContentLength];
+        int copied = Math.Min(bufferedBody, body.Length);
+        headerBuffer.AsSpan(headerEnd, copied).CopyTo(body);
+        try
+        {
+            await ReadExactlyAsync(stream, body.AsMemory(copied), token);
+        }
+        catch (EndOfStreamException)
+        {
+            await SendAsync(stream, 400, "text/plain", "", token);
+            return;
+        }
+
+        if (header.Method == "GET" && header.Path == "/health")
+        {
+            await SendAsync(stream, 200, "text/plain; charset=utf-8", "OK", token);
+        }
+        else if (header.Method == "GET" && header.Path == "/export_stock_json")
+        {
+            string json;
+            lock (services)
+            {
+                json = services.StockAsJson();
+            }
+            await SendAsync(stream, 200, "application/json; charset=utf-8", json, token);
+        }
+        else if (header.Method == "POST" && header.Path == "/batch")
+        {
+            string csv;
+            try
+            {
+                csv = new UTF8Encoding(false, true).GetString(body);
+            }
+            catch (DecoderFallbackException)
+            {
+                await SendAsync(stream, 400, "text/plain", "", token);
+                return;
+            }
+
+            using StringReader reader = new(csv);
+            using StringWriter writer = new();
+            lock (services)
+            {
+                services.RunBatch(reader, writer);
+            }
+            await SendAsync(stream, 200, "text/csv; charset=utf-8", writer.ToString(), token);
+        }
+        else
+        {
+            await SendAsync(stream, 404, "text/plain", "Not Found", token);
+        }
+    }
+
+    private static async Task SendAsync(NetworkStream stream, int status,
+        string mime, string content, CancellationToken token)
+    {
+        string reason = status switch
+        {
+            200 => "OK",
+            400 => "Bad Request",
+            404 => "Not Found",
+            411 => "Length Required",
+            413 => "Payload Too Large",
+            _ => throw new ArgumentOutOfRangeException(nameof(status))
+        };
+        byte[] body = Encoding.UTF8.GetBytes(content);
+        string header = FormattableString.Invariant(
+            $"HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {body.Length}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\r\n");
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(header), token);
+        await stream.WriteAsync(body, token);
     }
 }

@@ -378,6 +378,36 @@ try
                 await network.WriteAsync(partial);
                 halfClosed.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
             }
+            // A client that has not yet completed its header must not block
+            // another connection. This is independent from the body deadline.
+            using (var stalledHeader = new System.Net.Sockets.TcpClient())
+            {
+                await stalledHeader.ConnectAsync(System.Net.IPAddress.Loopback, port);
+                var partialHeader = System.Text.Encoding.ASCII.GetBytes(
+                    "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ");
+                await stalledHeader.GetStream().WriteAsync(partialHeader);
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                Check(await client.GetStringAsync(url + "/health", limit.Token) == "OK",
+                    "HTTP listener remains responsive during incomplete headers");
+            }
+
+            // A client waiting for a response before sending its oversized
+            // body must immediately receive 413, not wait for the body timeout.
+            using (var oversizedHeader = new System.Net.Sockets.TcpClient())
+            {
+                await oversizedHeader.ConnectAsync(System.Net.IPAddress.Loopback, port);
+                var stream = oversizedHeader.GetStream();
+                var head = System.Text.Encoding.ASCII.GetBytes(
+                    "POST /batch HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1048577\r\n\r\n");
+                await stream.WriteAsync(head);
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                using var reader = new StreamReader(stream, System.Text.Encoding.ASCII,
+                    leaveOpen: true);
+                string? status = await reader.ReadLineAsync(limit.Token);
+                Check(status?.StartsWith("HTTP/1.1 413 ", StringComparison.Ordinal) == true,
+                    "HTTP oversized header gets early 413");
+            }
+
             // Hold a partial POST open without FIN or RST. The listener used
             // to await the remaining body indefinitely, starving /health.
             using (var stalled = new System.Net.Sockets.TcpClient())

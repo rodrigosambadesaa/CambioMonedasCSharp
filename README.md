@@ -66,7 +66,14 @@ curl http://127.0.0.1:8080/export_stock_json
 curl -X POST --data-binary @tests/sample_batch.csv http://127.0.0.1:8080/batch
 ```
 
-Se escucha **únicamente** en `127.0.0.1`, con límite de 1 MiB por petición batch. No hay procesos ni archivos temporales auxiliares. Este cambio no incorpora todavía conversión entre divisas con tasas remotas.
+Se escucha **únicamente** en `127.0.0.1`, con límite de 1 MiB por petición batch,
+8191 bytes de cabeceras, 5 segundos para recibirlas y 8 segundos de plazo total
+por conexión. Hasta 32 conexiones se atienden concurrentemente. El analizador
+HTTP/1.0-1.1 comprueba los bytes originales y rechaza Content-Length duplicados,
+Transfer-Encoding, plegado de cabeceras y líneas inválidas, como los puertos
+nativos. Cada conexión admite una sola petición. No hay procesos ni archivos
+temporales auxiliares. `PROGVORAZ_HTTP_MAX_REQUESTS` permite ejecutar un número
+finito de conexiones para las pruebas de cierre y recursos.
 
 
 ## Conversion de divisas (paridad del original C)
