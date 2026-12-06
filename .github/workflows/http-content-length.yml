@@ -1,0 +1,30 @@
+name: C# strict HTTP request framing
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  framing:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile C# port
+        run: dotnet build ProgVorazCs.Console --configuration Release
+      - name: Match native raw HTTP framing
+        run: python tests/test_http_content_length.py dotnet ProgVorazCs.Console/bin/Release/net10.0/ProgVorazCs.Console.dll
