@@ -51,6 +51,8 @@ public static class CliHost
             {
                 int limit = 100;
                 string? rawLimit = ValueAfter(args, "--tail");
+                if (args.Contains("--tail") && rawLimit is null)
+                    throw new ArgumentException("Limite de historial fuera de 1-1000.");
                 if (rawLimit is not null &&
                     (!int.TryParse(rawLimit, NumberStyles.None, CultureInfo.InvariantCulture,
                         out limit) || limit < 1 || limit > 1000))

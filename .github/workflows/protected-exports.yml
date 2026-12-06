@@ -22,3 +22,5 @@ jobs:
         run: dotnet build ProgVorazCs.Console/ProgVorazCs.Console.csproj -c Release
       - name: Verify protected operational files and aliases
         run: python tests/test_protected_exports.py dotnet ProgVorazCs.Console/bin/Release/net10.0/ProgVorazCs.Console.dll
+      - name: Verify inventory CLI contract
+        run: python tests/test_inventory_cli.py dotnet ProgVorazCs.Console/bin/Release/net10.0/ProgVorazCs.Console.dll
