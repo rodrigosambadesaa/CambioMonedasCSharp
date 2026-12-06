@@ -33,6 +33,7 @@ public static class CliHost
             {
                 System.Console.WriteLine("ProgVoraz C# --input CSV [--output CSV] [--log LOG] | --stream | --docker");
                 System.Console.WriteLine("--lang es|en --json (modo interactivo) --export-stock-json FILE --export-report FILE");
+                System.Console.WriteLine("--preview-change CURRENCY AMOUNT limited|unlimited MIN MAX|unbounded");
                 System.Console.WriteLine("--snapshot-stock FILE --restore-stock FILE --convert FROM TO CENTS [--convert-stock]");
                 System.Console.WriteLine("--specific CURRENCY RECEIVED_CSV RETURNED_CSV [--specific-stock]");
                 System.Console.WriteLine("--history [--tail N] --summary CURRENCY");
