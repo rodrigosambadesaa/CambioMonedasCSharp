@@ -45,6 +45,30 @@ public sealed class CurrencyRepository
         return LoadCurrencyNumbers(stockPath, currencyName, convertMinusOneToZero: true);
     }
 
+    internal static bool AreValidDenominations(IReadOnlyList<BigInteger>? denominations)
+    {
+        if (denominations is null || denominations.Count == 0)
+            return false;
+
+        for (int i = 0; i < denominations.Count; ++i)
+        {
+            if (denominations[i] <= 0 ||
+                i > 0 && denominations[i - 1] <= denominations[i])
+                return false;
+        }
+
+        return true;
+    }
+
+    internal static bool AreValidVectors(IReadOnlyList<BigInteger>? denominations,
+        IReadOnlyList<BigInteger>? stock)
+    {
+        return AreValidDenominations(denominations) &&
+            stock is not null &&
+            denominations!.Count == stock.Count &&
+            stock.All(value => value >= 0);
+    }
+
     public bool UpdateStock(string currencyName, IReadOnlyList<BigInteger> stock)
     {
         int count = LoadDenominations(currencyName)?.Count ?? 0;
@@ -86,10 +110,9 @@ public sealed class CurrencyRepository
     {
         updated = [];
         List<BigInteger>? denominations = LoadDenominations(currencyName);
-        if (denominations is null || denominations.Count == 0 ||
-            denominations.Any(d => d <= 0) ||
-            received.Count != denominations.Count || returned.Count != denominations.Count ||
-            received.Any(n => n < 0) || returned.Any(n => n < 0))
+        if (!AreValidDenominations(denominations) ||
+            !AreValidVectors(denominations, received) ||
+            !AreValidVectors(denominations, returned))
             return false;
 
         // Enforce equal monetary value in the repository itself, including
@@ -106,7 +129,7 @@ public sealed class CurrencyRepository
     {
         List<BigInteger>? denominations = LoadDenominations(currencyName);
         List<BigInteger>? stock = LoadStock(currencyName);
-        if (denominations is null || stock is null || denominations.Count != stock.Count)
+        if (!AreValidVectors(denominations, stock))
         {
             return null;
         }
