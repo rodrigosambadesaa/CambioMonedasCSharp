@@ -166,7 +166,7 @@ public static class EnhancedChangeEngine
             int upper = (int)witness.TotalCoins;
             if (values.Length > refinementBudget / (refinementTarget + 1))
                 return witness;
-            Answer? shortest = DynamicOptimal(refinementTarget, values, stock, false);
+            Answer? shortest = DynamicChangeEngine.Minimum(refinementTarget, values, stock, false);
             if (shortest is not null && shortest.TotalCoins >= minCoins)
                 return shortest;
 
@@ -194,13 +194,13 @@ public static class EnhancedChangeEngine
         {
             // The minimum-piece table also proves whether a maximum is met.
             // For nearest change, skip sums whose optimal plan exceeds it.
-            return DynamicOptimal(target, values, stock, nearest, maxCoins);
+            return DynamicChangeEngine.Minimum(target, values, stock, nearest, maxCoins);
         }
 
         // Fast path: when the global optimum already falls within the required
         // interval, no (amount, coin-count) state-space search is needed.
         // Critical for large amounts and generous ranges such as 1-100 pieces.
-        Answer? optimum = DynamicOptimal(target, values, stock, false);
+        Answer? optimum = DynamicChangeEngine.Minimum(target, values, stock, false);
         if (optimum is not null && optimum.TotalCoins >= minCoins
             && (maxCoins is null || optimum.TotalCoins <= maxCoins.Value))
             return optimum;
@@ -337,52 +337,6 @@ public static class EnhancedChangeEngine
             nearest && boundedCovered == 0)
             return null;
         return new Answer(boundedCovered, Extract(plans[boundedCovered], values.Length));
-    }
-
-    private static Answer? DynamicOptimal(int target, int[] values, IReadOnlyList<BigInteger>? stock, bool nearest, int? maxCoins = null)
-    {
-        const int inf = int.MaxValue / 4;
-        int[] minimum = Enumerable.Repeat(inf, target + 1).ToArray();
-        Node?[] plans = new Node?[target + 1];
-        minimum[0] = 0;
-        for (int i = 0; i < values.Length; i++)
-        {
-            int v = values[i];
-            if (v > target) continue;
-            if (stock is null)
-            {
-                for (int s = v; s <= target; s++)
-                    if (minimum[s - v] != inf && minimum[s - v] + 1 < minimum[s])
-                    {
-                        minimum[s] = minimum[s - v] + 1;
-                        plans[s] = new Node(plans[s - v], i, 1);
-                    }
-            }
-            else
-            {
-                int units = (int)BigInteger.Min(stock[i], target / v);
-                // Descomposicion binaria acotada: O(log(stock)*amount).
-                for (int chunk = 1; units > 0; chunk = chunk > units / 2 ? units : chunk * 2)
-                {
-                    int take = Math.Min(units, chunk);
-                    units -= take;
-                    int cost = take * v;
-                    for (int s = target; s >= cost; --s)
-                        if (minimum[s - cost] != inf && minimum[s - cost] + take < minimum[s])
-                        {
-                            minimum[s] = minimum[s - cost] + take;
-                            plans[s] = new Node(plans[s - cost], i, take);
-                        }
-                }
-            }
-        }
-        int covered = target;
-        if (nearest)
-            while (covered > 0 && (minimum[covered] == inf ||
-                maxCoins.HasValue && minimum[covered] > maxCoins.Value)) --covered;
-        if (minimum[covered] == inf || nearest && covered == 0 ||
-            maxCoins.HasValue && minimum[covered] > maxCoins.Value) return null;
-        return new Answer(covered, Extract(plans[covered], values.Length));
     }
 
     /// <summary>
