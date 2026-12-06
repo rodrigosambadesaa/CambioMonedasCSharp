@@ -24,7 +24,8 @@ public static class DiagnosticLogger
                     result.Append("\\n");
                     break;
                 default:
-                    result.Append(char.IsControl(character) ? '?' : character);
+                    result.Append(char.IsControl(character) || character is '\u2028' or '\u2029'
+                        ? '?' : character);
                     break;
             }
         }
