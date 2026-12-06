@@ -23,6 +23,7 @@ static void Match(BigInteger amount, int[] values, int[]? stock, int min, int? m
 
 
 AlgorithmBoundaryOracle.Run();
+StockPrecisionTests.Run();
 Match(6, [4,3,1], null, 0, null, true, 2);
 Match(12345, [10000,5000,2000,1000,500,200,100,50,25,10,5,1],
       null, 1, 100, true, 7); // Regresión contra el programa C original.

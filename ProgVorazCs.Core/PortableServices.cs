@@ -165,20 +165,21 @@ public sealed partial class PortableServices
     // The old parser silently accepted duplicate and unrecognized sections.
     private static Dictionary<string, List<BigInteger>> ReadStockSnapshot(string path)
     {
-        string[] tokens = File.ReadAllText(path).Split(
-            (char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        string[] lines = File.ReadAllLines(path);
+        if (lines.Any(line => !StockTextReader.IsBounded(line)))
+            throw new InvalidDataException("Registro de inventario fuera de límite.");
+        IEnumerable<string> tokens = lines.SelectMany(line => line.Split(
+            (char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var sections = new Dictionary<string, List<BigInteger>>(StringComparer.Ordinal);
         string? current = null;
         foreach (string token in tokens)
         {
-            bool legacyZero = token == "-1";
-            if (legacyZero || BigInteger.TryParse(token, NumberStyles.None,
-                    CultureInfo.InvariantCulture, out _))
+            if (StockTextReader.TryParseQuantity(token, true, out BigInteger quantity))
             {
                 if (current is null)
                     throw new InvalidDataException("Valor antes de cualquier divisa.");
-                BigInteger quantity = legacyZero ? BigInteger.Zero :
-                    BigInteger.Parse(token, NumberStyles.None, CultureInfo.InvariantCulture);
+                if (sections[current].Count >= StockTextReader.MaxDenominations)
+                    throw new InvalidDataException("Demasiadas denominaciones en snapshot.");
                 sections[current].Add(quantity);
             }
             else
