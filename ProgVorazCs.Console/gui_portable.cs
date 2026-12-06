@@ -189,40 +189,6 @@ public static class GuiPortable
         return BigIntArithmetic.TryParseNonnegative(raw.Trim(), out value);
     }
 
-    private static bool ParseCount(string text, out int value)
-    {
-        value = 0;
-        return BigIntArithmetic.TryParseNonnegative(text, out BigInteger parsed)
-            && parsed <= int.MaxValue && (value = (int)parsed) >= 0;
-    }
-
-    private static bool TryParseRange(string text, out int min, out int? max)
-    {
-        min = 0;
-        max = null;
-        if (text.Length == 0) return true;
-        if (text.StartsWith('='))
-        {
-            if (!ParseCount(text[1..], out min)) return false;
-            max = min;
-            return true;
-        }
-
-        string[] fields = text.Split('-', 2);
-        if (fields.Length == 1)
-        {
-            if (!ParseCount(fields[0], out int maximum)) return false;
-            max = maximum;
-            return true;
-        }
-
-        if (!ParseCount(fields[0], out min) ||
-            !ParseCount(fields[1], out int upper) || min > upper)
-            return false;
-        max = upper;
-        return true;
-    }
-
     private static void Calculate(CurrencyRepository repository, CurrencyData currency,
         bool limited, bool nearest, bool withRange, bool cashRegister = false)
     {
@@ -262,7 +228,7 @@ public static class GuiPortable
             System.Console.Write("Rango (max, min-max, =exacto): ");
             string? range = System.Console.ReadLine();
             if (range is null) return;
-            if (!TryParseRange(range.Trim(), out min, out max))
+            if (!CoinRange.TryParse(range, true, true, out min, out max))
             {
                 System.Console.WriteLine("Rango invalido.");
                 return;

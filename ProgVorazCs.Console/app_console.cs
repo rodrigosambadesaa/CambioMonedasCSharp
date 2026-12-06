@@ -269,29 +269,6 @@ internal static class AppConsole
         return true;
     }
 
-    // The reference C console permits N, =N and N-M exact coin constraints.
-    private static bool ParseCoinRestriction(string raw, out int minimum, out int maximum)
-    {
-        minimum = maximum = 0;
-        string text = new(raw.Where(c => !char.IsWhiteSpace(c)).ToArray());
-        if (text.Length == 0) return false;
-        if (text[0] == '=')
-            return int.TryParse(text[1..], NumberStyles.None,
-                CultureInfo.InvariantCulture, out minimum) &&
-                (maximum = minimum) >= 0;
-        int separator = text.IndexOf('-');
-        if (separator >= 0)
-        {
-            return int.TryParse(text[..separator], NumberStyles.None,
-                    CultureInfo.InvariantCulture, out minimum)
-                && int.TryParse(text[(separator + 1)..], NumberStyles.None,
-                    CultureInfo.InvariantCulture, out maximum)
-                && minimum <= maximum;
-        }
-        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture,
-            out maximum);
-    }
-
     private static bool RunAdvancedChange(CurrencyRepository repository,
         CurrencyData currency, string currencyKey, bool limited, bool withConstraint)
     {
@@ -303,12 +280,11 @@ internal static class AppConsole
             string? restriction = Console.ReadLine();
             if (restriction is null) return false;
             if (TextKey.Normalize(restriction) is "volver" or "back") return true;
-            if (!ParseCoinRestriction(restriction, out min, out int upper))
+            if (!CoinRange.TryParse(restriction, false, true, out min, out max))
             {
                 Console.WriteLine("Restricción inválida.");
                 return true;
             }
-            max = upper;
         }
         Console.Write("Cantidad en céntimos (volver o salir): ");
         string? rawAmount = Console.ReadLine();
