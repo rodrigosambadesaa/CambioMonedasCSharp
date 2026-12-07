@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: .ci/cpp
         shell: pwsh
-        run: g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic main.cpp app_console.cpp portable_cli.cpp gui_launcher.cpp csv_io.cpp json_io.cpp exchange_api.cpp moneda_gestion.cpp bigint.cpp vector_dinamico.cpp algoritmo_cambio.cpp -o progvoraz.exe -lws2_32
+        run: g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic main.cpp app_console.cpp progvoraz_locale.cpp portable_cli.cpp batch_cli.cpp logger.cpp server_http.cpp gui_launcher.cpp csv_io.cpp json_io.cpp exchange_api.cpp vector_dinamico.cpp moneda_gestion.cpp bigint.cpp algoritmo_cambio.cpp -o progvoraz.exe -lws2_32
       - name: Compile C#
         run: dotnet build ProgVorazCs.Console/ProgVorazCs.Console.csproj --configuration Release
       - name: Exercise actual flock protocol on Linux/macOS
