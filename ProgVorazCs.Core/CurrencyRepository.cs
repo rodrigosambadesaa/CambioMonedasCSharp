@@ -45,7 +45,7 @@ public sealed class CurrencyRepository
         return LoadCurrencyNumbers(stockPath, currencyName, convertMinusOneToZero: true);
     }
 
-    internal static bool AreValidDenominations(IReadOnlyList<BigInteger>? denominations)
+    public static bool AreValidDenominations(IReadOnlyList<BigInteger>? denominations)
     {
         if (denominations is null || denominations.Count == 0)
             return false;
@@ -60,7 +60,7 @@ public sealed class CurrencyRepository
         return true;
     }
 
-    internal static bool AreValidVectors(IReadOnlyList<BigInteger>? denominations,
+    public static bool AreValidVectors(IReadOnlyList<BigInteger>? denominations,
         IReadOnlyList<BigInteger>? stock)
     {
         return AreValidDenominations(denominations) &&
