@@ -121,8 +121,8 @@ public sealed class CurrencyRepository
         BigInteger outgoing = BigIntArithmetic.MonetaryValue(denominations, returned);
         if (incoming != outgoing) return false;
 
-        return StockLedger.Exchange(stockPath, currencyName, denominations.Count,
-            received, returned, out updated);
+        return StockLedger.Exchange(stockPath, currencyName,
+            () => LoadDenominations(currencyName), received, returned, out updated);
     }
 
     public CurrencyData? LoadCurrency(string currencyName)
