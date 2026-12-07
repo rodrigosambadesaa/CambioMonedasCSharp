@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: rodrigosambadesaa/CambioMonedas
-          ref: 7cb355933a8f24f19a284aa85f7c21575b0db61a
+          ref: f28c60d4d166c4d5e8f35ae23583de011bd479e7
           path: .ci/reference-c
       - name: Build C reference independently
         working-directory: .ci/reference-c
