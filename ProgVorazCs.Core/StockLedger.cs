@@ -154,14 +154,25 @@ internal static class StockLedger
     /// Receive and dispense denominations within a single locked stock update.
     /// Incoming physical coins are available before outgoing coins are checked.
     /// </summary>
-    public static bool Exchange(string path, string name, int expected,
+    public static bool Exchange(string path, string name,
+        Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> received, IReadOnlyList<BigInteger> returned,
         out List<BigInteger> updated)
     {
+        List<BigInteger>? initialDenominations = loadDenominations();
+        int expected = initialDenominations?.Count ?? 0;
         return Apply(path, name, expected, current =>
         {
-            if (received.Count != expected || returned.Count != expected
-                || received.Any(x => x < 0) || returned.Any(x => x < 0))
+            // The pre-lock check in CurrencyRepository is only an early
+            // rejection. Re-read and validate denominations while Apply holds
+            // the shared stock lock to close the TOCTOU window.
+            IReadOnlyList<BigInteger>? denominations = loadDenominations();
+            if (!CurrencyRepository.AreValidDenominations(denominations) ||
+                denominations!.Count != expected ||
+                received.Count != expected || returned.Count != expected ||
+                received.Any(x => x < 0) || returned.Any(x => x < 0) ||
+                BigIntArithmetic.MonetaryValue(denominations, received) !=
+                    BigIntArithmetic.MonetaryValue(denominations, returned))
                 return null;
             BigInteger[] next = new BigInteger[expected];
             for (int i = 0; i < expected; i++)
