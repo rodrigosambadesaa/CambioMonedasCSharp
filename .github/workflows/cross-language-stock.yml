@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: rodrigosambadesaa/CambioMonedasCpp
-          ref: f30c86d318d555d7823b22571ce595350d317032
+          ref: 58edc0b947e33569f5306e5679302a6459476a06
           path: .ci/cpp
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
