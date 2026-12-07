@@ -175,6 +175,7 @@ internal static class StockLedger
                 BigIntArithmetic.MonetaryValue(denominations, received) !=
                     BigIntArithmetic.MonetaryValue(denominations, returned))
                 return null;
+            int expected = current.Length;
             BigInteger[] next = new BigInteger[expected];
             for (int i = 0; i < expected; i++)
             {
