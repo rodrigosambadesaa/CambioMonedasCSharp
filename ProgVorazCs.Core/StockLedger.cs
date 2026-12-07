@@ -130,19 +130,23 @@ internal static class StockLedger
         operation();
     }
 
-    public static bool Replace(string path, string name, int expected,
+    public static bool Replace(string path, string name,
+        Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> values)
     {
-        return Apply(path, name, expected,
-            _ => values.Count == expected && values.All(v => v >= 0) ? values.ToArray() : null,
+        return Apply(path, name, loadDenominations,
+            current => values.Count == current.Length && values.All(v => v >= 0)
+                ? values.ToArray() : null,
             out _);
     }
 
-    public static bool Consume(string path, string name, int expected,
+    public static bool Consume(string path, string name,
+        Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> requested, out List<BigInteger> remainder)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, current =>
         {
+            int expected = current.Length;
             if (requested.Count != expected || requested.Any(v => v < 0)) return null;
             for (int i = 0; i < expected; i++)
                 if (requested[i] > current[i]) return null;
@@ -159,17 +163,14 @@ internal static class StockLedger
         IReadOnlyList<BigInteger> received, IReadOnlyList<BigInteger> returned,
         out List<BigInteger> updated)
     {
-        List<BigInteger>? initialDenominations = loadDenominations();
-        int expected = initialDenominations?.Count ?? 0;
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, current =>
         {
             // The pre-lock check in CurrencyRepository is only an early
             // rejection. Re-read and validate denominations while Apply holds
             // the shared stock lock to close the TOCTOU window.
             IReadOnlyList<BigInteger>? denominations = loadDenominations();
             if (!CurrencyRepository.AreValidDenominations(denominations) ||
-                denominations!.Count != expected ||
-                received.Count != expected || returned.Count != expected ||
+                received.Count != denominations!.Count || returned.Count != denominations.Count ||
                 received.Any(x => x < 0) || returned.Any(x => x < 0) ||
                 BigIntArithmetic.MonetaryValue(denominations, received) !=
                     BigIntArithmetic.MonetaryValue(denominations, returned))
@@ -184,11 +185,13 @@ internal static class StockLedger
         }, out updated);
     }
 
-    public static bool Adjust(string path, string name, int expected, int index,
+    public static bool Adjust(string path, string name,
+        Func<IReadOnlyList<BigInteger>?> loadDenominations, int index,
         BigInteger delta, bool add, out List<BigInteger> updated)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, current =>
         {
+            int expected = current.Length;
             if (index < 0 || index >= expected || delta < 0 ||
                 !add && current[index] < delta) return null;
             current[index] = add ? current[index] + delta : current[index] - delta;
@@ -200,11 +203,13 @@ internal static class StockLedger
     /// All quantities are calculated against the current locked ledger.
     /// A rejected denomination prevents every write in the batch.
     /// </summary>
-    public static bool AdjustBatch(string path, string name, int expected,
+    public static bool AdjustBatch(string path, string name,
+        Func<IReadOnlyList<BigInteger>?> loadDenominations,
         IReadOnlyList<BigInteger> deltas, bool add, out List<BigInteger> updated)
     {
-        return Apply(path, name, expected, current =>
+        return Apply(path, name, loadDenominations, current =>
         {
+            int expected = current.Length;
             if (deltas.Count != expected || deltas.Any(v => v < 0))
                 return null;
 
@@ -246,11 +251,11 @@ internal static class StockLedger
         throw new IOException("No se pudo reemplazar el stock de forma atómica.");
     }
 
-    private static bool Apply(string path, string currency, int expected,
+    private static bool Apply(string path, string currency,
+        Func<IReadOnlyList<BigInteger>?> loadDenominations,
         Func<BigInteger[], BigInteger[]?> transform, out List<BigInteger> final)
     {
         final = [];
-        if (expected <= 0 || expected > StockTextReader.MaxDenominations) return false;
         // Do not call File.Exists(stock.txt) before acquiring stock.txt.lock:
         // on Windows an atomic rename can make File.Exists transiently false,
         // converting a valid concurrent transaction into a spurious rejection.
@@ -259,6 +264,12 @@ internal static class StockLedger
         try
         {
             using IDisposable held = Acquire(path);
+            IReadOnlyList<BigInteger>? denominations = loadDenominations();
+            if (!CurrencyRepository.AreValidDenominations(denominations))
+                return false;
+            int expected = denominations!.Count;
+            if (expected > StockTextReader.MaxDenominations)
+                return false;
             string[] lines = File.ReadAllLines(path);
             if (lines.Any(line => !StockTextReader.IsBounded(line))) return false;
             string key = TextKey.Normalize(currency);
