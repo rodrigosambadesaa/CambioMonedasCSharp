@@ -71,8 +71,8 @@ public sealed class CurrencyRepository
 
     public bool UpdateStock(string currencyName, IReadOnlyList<BigInteger> stock)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Replace(stockPath, currencyName, count, stock);
+        return StockLedger.Replace(stockPath, currencyName,
+            () => LoadDenominations(currencyName), stock);
     }
 
     /// <summary>
@@ -82,15 +82,15 @@ public sealed class CurrencyRepository
     public bool TryConsumeStock(string currencyName, IReadOnlyList<BigInteger> consumed,
         out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Consume(stockPath, currencyName, count, consumed, out updated);
+        return StockLedger.Consume(stockPath, currencyName,
+            () => LoadDenominations(currencyName), consumed, out updated);
     }
 
     public bool TryAdjustStock(string currencyName, int index, BigInteger delta, bool add,
         out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.Adjust(stockPath, currencyName, count, index, delta, add, out updated);
+        return StockLedger.Adjust(stockPath, currencyName,
+            () => LoadDenominations(currencyName), index, delta, add, out updated);
     }
 
     /// <summary>
@@ -100,8 +100,8 @@ public sealed class CurrencyRepository
     public bool TryAdjustStockBatch(string currencyName, IReadOnlyList<BigInteger> deltas,
         bool add, out List<BigInteger> updated)
     {
-        int count = LoadDenominations(currencyName)?.Count ?? 0;
-        return StockLedger.AdjustBatch(stockPath, currencyName, count, deltas, add, out updated);
+        return StockLedger.AdjustBatch(stockPath, currencyName,
+            () => LoadDenominations(currencyName), deltas, add, out updated);
     }
 
     public bool TryExchangeStock(string currencyName,
