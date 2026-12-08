@@ -29,7 +29,7 @@ public static class GuiPortable
             System.Console.Write("Moneda (o volver): ");
             string? requested = Read();
             if (requested is null || IsExit(requested)) return 0;
-            if (requested == "volver") continue;
+            if (ProgVorazLocale.IsBack(requested)) continue;
             string key = PortableServices.MapCurrency(requested);
             CurrencyData? currency = repository.LoadCurrency(key);
             if (currency is null || !JsonIo.IsValidCurrency(currency))
@@ -53,18 +53,25 @@ public static class GuiPortable
                 System.Console.Write("Accion (calcular/caja/limite/cercano/modo/anadir/quitar/especifico/resumen/historial/convertir/snapshot/restaurar/reporte/json/volver/salir): ");
                 string? action = Read();
                 if (action is null || IsExit(action)) return 0;
-                if (action == "volver") break;
+                if (ProgVorazLocale.IsBack(action)) break;
                 if (RunGlobal(action, services, dataRoot)) continue;
                 try
                 {
                     switch (action)
                     {
-                        case "calcular": Calculate(repository, currency, limited, false, false); break;
+                        case "calcular":
+                        case "calculate":
+                        case "c":
+                        case "1": Calculate(repository, currency, limited, false, false); break;
                         case "caja":
                         case "register": Calculate(repository, currency, limited, false, false, true); break;
-                        case "limite": Calculate(repository, currency, limited, false, true); break;
-                        case "cercano": Calculate(repository, currency, limited, true, false); break;
+                        case "limite":
+                        case "limit": Calculate(repository, currency, limited, false, true); break;
+                        case "cercano":
+                        case "nearest":
+                        case "n": Calculate(repository, currency, limited, true, false); break;
                         case "modo":
+                        case "mode":
                             System.Console.Write("Modo (limitado/ilimitado): ");
                             string? selectedMode = Read();
                             if (selectedMode is null) return 0;
@@ -72,11 +79,16 @@ public static class GuiPortable
                             else if (ProgVorazLocale.IsUnlimited(selectedMode)) limited = false;
                             else System.Console.WriteLine("Modo no valido.");
                             break;
-                        case "anadir" when limited: Adjust(repository, currency, true); break;
-                        case "quitar" when limited: Adjust(repository, currency, false); break;
-                        case "especifico": Specific(repository, currency, limited); break;
-                        case "resumen": System.Console.WriteLine(services.CurrencySummary(key)); break;
+                        case "anadir" when limited:
+                        case "add" when limited: Adjust(repository, currency, true); break;
+                        case "quitar" when limited:
+                        case "remove" when limited: Adjust(repository, currency, false); break;
+                        case "especifico":
+                        case "specific": Specific(repository, currency, limited); break;
+                        case "resumen":
+                        case "summary": System.Console.WriteLine(services.CurrencySummary(key)); break;
                         case "historial":
+                        case "history":
                             foreach (string line in services.History(20)) System.Console.WriteLine(line);
                             break;
                         default: System.Console.WriteLine("Accion no valida."); break;
