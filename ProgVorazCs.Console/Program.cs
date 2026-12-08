@@ -9,7 +9,7 @@ using ProgVorazCs.Core;
 namespace ProgVorazCs.ConsoleApp;
 
 /// <summary>CLI compatible con los modos no interactivos de la version original C.</summary>
-public static class CliHost
+public static partial class Program
 {
     public static int? TryRun(string[] args, string dataRoot)
     {
@@ -200,7 +200,7 @@ public static class CliHost
 
 
 // Direct entry point corresponding to main.c in the C reference.
-internal static class Program
+public static partial class Program
 {
     private static int Main(string[] args) => AppConsole.Run(args);
 }
